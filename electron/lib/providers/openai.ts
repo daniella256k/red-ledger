@@ -696,17 +696,24 @@ export class OpenAIProvider extends BaseLLMProvider {
 
   /**
    * One listing read for both. OpenRouter lists each model's request fields
-   * (`supported_parameters`), which say whether it takes tools.
+   * (`supported_parameters`), which say whether it takes tools, and its
+   * input kinds (`architecture.input_modalities`), which say whether it
+   * takes images.
    */
   override async getModelInfo(model: string): Promise<ModelInfo> {
     try {
       const entry = await this.findModelEntry(model)
-      const supported = entry && typeof entry === 'object'
-        ? (entry as { supported_parameters?: unknown }).supported_parameters
+      const record = entry && typeof entry === 'object'
+        ? entry as { supported_parameters?: unknown; architecture?: { input_modalities?: unknown } }
         : undefined
+      const supported = record?.supported_parameters
+      const inputs = record?.architecture?.input_modalities
       return {
         contextLength: readContextLength(entry),
-        capabilities: Array.isArray(supported) ? { tools: supported.includes('tools') } : {}
+        capabilities: {
+          ...(Array.isArray(supported) ? { tools: supported.includes('tools') } : {}),
+          ...(Array.isArray(inputs) ? { vision: inputs.includes('image') } : {})
+        }
       }
     } catch {
       return { contextLength: null, capabilities: {} }

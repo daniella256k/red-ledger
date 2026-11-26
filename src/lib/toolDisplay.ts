@@ -157,6 +157,8 @@ export function describeToolCall(toolCall: ToolCall): { subject: string; filters
     }
     case 'draw_svg':
       return { subject: str(args.title) ?? 'drawing' }
+    case 'generate_image':
+      return { subject: str(args.title) ?? str(args.prompt) ?? 'image' }
     default:
       return { subject: argumentsPreview(args) }
   }
@@ -226,6 +228,8 @@ export function summarizeToolResult(toolCall: ToolCall): string {
       return 'moved'
     case 'draw_svg':
       return 'drawn'
+    case 'generate_image':
+      return 'generated'
     default:
       return 'done'
   }

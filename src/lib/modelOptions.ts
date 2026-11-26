@@ -15,7 +15,7 @@ export function parseContextWindow(text: string): number | null {
 
 /**
  * A provider's model settings with one model's changed. Fields back at their
- * defaults (no window, tools on Auto) are left out, and so is a model with
+ * defaults (no window, tools and vision on Auto) are left out, and so is a model with
  * nothing left, so the settings file only holds real choices.
  */
 export function withModelOptions(
@@ -26,7 +26,8 @@ export function withModelOptions(
   const merged: ModelOptions = { ...all?.[model], ...patch }
   const next: ModelOptions = {
     ...(merged.contextWindow !== undefined ? { contextWindow: merged.contextWindow } : {}),
-    ...(merged.tools && merged.tools !== 'auto' ? { tools: merged.tools } : {})
+    ...(merged.tools && merged.tools !== 'auto' ? { tools: merged.tools } : {}),
+    ...(merged.vision && merged.vision !== 'auto' ? { vision: merged.vision } : {})
   }
   const rest = Object.fromEntries(Object.entries(all ?? {}).filter(([key]) => key !== model))
   const result = Object.keys(next).length > 0 ? { ...rest, [model]: next } : rest

@@ -15,6 +15,13 @@ export interface ProviderSettings {
 /** Whether a model is sent tools: 'auto' sends them unless the server says the model can't use them. */
 export type ToolsMode = 'auto' | 'on' | 'off'
 
+/**
+ * Whether a model is sent images. 'auto' shows it tool images (drawings,
+ * generated images) only when the server says the model takes images, and
+ * pictures the user attaches unless the server says it doesn't.
+ */
+export type VisionMode = 'auto' | 'on' | 'off'
+
 export interface ModelOptions {
   /**
    * Context window in tokens, for Ollama and LM Studio. Unset leaves it to
@@ -24,6 +31,19 @@ export interface ModelOptions {
   contextWindow?: number
   /** Default 'auto'. */
   tools?: ToolsMode
+  /** Default 'auto'. */
+  vision?: VisionMode
+}
+
+/** Where the generate_image tool makes its images: the provider's API key from Providers is used. */
+export type ImageGenerationProvider = 'openrouter' | 'openai'
+
+export interface ImageGenerationSettings {
+  /** Offers the generate_image tool to the chat model. */
+  enabled: boolean
+  provider: ImageGenerationProvider
+  /** Image model id, e.g. google/gemini-2.5-flash-image (OpenRouter) or gpt-image-2 (OpenAI). */
+  model: string
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────
@@ -53,6 +73,8 @@ export interface Settings {
   advancedSectionExpanded: boolean
   connectionsSectionExpanded: boolean
   customToolsSectionExpanded: boolean
+  imagesSectionExpanded: boolean
+  imageGeneration: ImageGenerationSettings
   mcpServers: McpServerConfig[]
 }
 
@@ -619,6 +641,9 @@ export type MenuAction = 'exportChat' | 'importChat'
 /** A draw_svg drawing saved from the chat: its SVG source, or a PNG rendered from it. */
 export type DrawingFormat = 'svg' | 'png'
 
+/** A generated image saved from the chat, by its stored id. */
+export type ImageSaveResult = DrawingSaveResult
+
 export type DrawingSaveResult =
   | { ok: true; path: string }
   | { ok: false; canceled: true }
@@ -735,6 +760,10 @@ export interface RedLedgerAPI {
   // Drawings
   /** Ask where to save a drawing, then write it: SVG source as text, PNG as bytes. */
   saveDrawing(name: string, format: DrawingFormat, data: string | Uint8Array): Promise<DrawingSaveResult>
+  /** Ask where to save a stored image (a generated one), then write its bytes. */
+  saveStoredImage(blobId: string, name: string): Promise<ImageSaveResult>
+  /** Copy a stored image (PNG or JPEG) to the clipboard. */
+  copyStoredImage(blobId: string): Promise<void>
 
   onMenuAction(handler: (action: MenuAction) => void): () => void
 }

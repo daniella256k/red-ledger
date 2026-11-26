@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Star } from 'lucide-react'
-import type { ModelOptions, ProviderName, ProviderSettings, Settings, ToolsMode } from '@/types'
+import type { ModelOptions, ProviderName, ProviderSettings, Settings, ToolsMode, VisionMode } from '@/types'
 import { parseContextWindow, withModelOptions } from '@/lib/modelOptions'
 import {
   ApiKeyInput,
@@ -252,6 +252,25 @@ export function ProviderSection({
                   id="model-tools"
                   value={activeModelOptions.tools ?? 'auto'}
                   onChange={(e) => saveActiveModelOptions({ tools: e.target.value as ToolsMode })}
+                  className="select select-sm w-full"
+                >
+                  <option value="auto">Auto</option>
+                  <option value="on">On</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <div className={LOCAL_PROVIDERS.has(settings.activeProvider) ? 'w-20 shrink-0' : 'flex-1 min-w-0'}>
+                <div className="mb-1 flex items-center gap-1 whitespace-nowrap">
+                  <label htmlFor="model-vision" className={INLINE_LABEL_CLASS}>Vision</label>
+                  <HelpIcon
+                    title="Whether this model is sent images. Auto shows it its own drawings and generated images only when the server says it takes images, and sends attached pictures unless the server says it can't. On sends all of them, Off none."
+                    label="Vision help"
+                  />
+                </div>
+                <select
+                  id="model-vision"
+                  value={activeModelOptions.vision ?? 'auto'}
+                  onChange={(e) => saveActiveModelOptions({ vision: e.target.value as VisionMode })}
                   className="select select-sm w-full"
                 >
                   <option value="auto">Auto</option>

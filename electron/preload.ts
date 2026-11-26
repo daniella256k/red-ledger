@@ -268,6 +268,12 @@ const api: RedLedgerAPI = {
   saveDrawing: (name, format, data) =>
     ipcRenderer.invoke('drawing:save', name, format, data),
 
+  saveStoredImage: (blobId, name) =>
+    ipcRenderer.invoke('drawing:saveImage', blobId, name),
+
+  copyStoredImage: (blobId) =>
+    ipcRenderer.invoke('drawing:copyImage', blobId),
+
   onMenuAction: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, action: unknown) => {
       if (action === 'exportChat' || action === 'importChat') {

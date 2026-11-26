@@ -34,6 +34,8 @@ const BASE_SETTINGS: Settings = {
   advancedSectionExpanded: false,
   connectionsSectionExpanded: false,
   customToolsSectionExpanded: false,
+  imagesSectionExpanded: false,
+  imageGeneration: { enabled: false, provider: 'openrouter', model: 'google/gemini-2.5-flash-image' },
   mcpServers: []
 }
 

@@ -10,7 +10,16 @@ import type {
   ToolDefinition
 } from '../lib/providers/base'
 import { createProvider } from '../lib/providers/registry'
-import { formatToolResultForModel, getToolDefinitions, getToolInfo } from '../lib/tools/registry'
+import { formatToolResultForModel, getToolDefinitions, getToolInfo, type ToolRunOptions } from '../lib/tools/registry'
+import {
+  GENERATE_IMAGE_TOOL,
+  TOOL_IMAGES_NOTE,
+  imageGenerationProblem,
+  imageIdFor,
+  toolImageLabel,
+  toolResultImage,
+  type ToolResultImage
+} from '../../src/lib/toolImages'
 import { sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
 import { splitThinkingBlocks } from '../../src/lib/thinking'
 import { findMcpServerByPrefix, parseMcpToolName } from '../../src/lib/mcpConfig'
@@ -26,6 +35,7 @@ import type {
   Attachment,
   ImageAttachment,
   TitleGenerationRequest,
+  VisionMode,
   ContextUsage,
   CacheUsage,
   SavedReasoning
@@ -100,7 +110,7 @@ const TITLE_TEMPERATURE = 0.2
 const SEARCH_TOOLS_REQUIRING_API_KEYS = new Set(['web_search', 'org_search'])
 const ORG_SEARCH_TOOL_NAME = 'org_search'
 /** Built-in tools that reach the network; hidden in offline mode. */
-const NETWORK_TOOLS = new Set(['web_search', 'org_search', 'wiki_search', 'fetch_url'])
+const NETWORK_TOOLS = new Set(['web_search', 'org_search', 'wiki_search', 'fetch_url', GENERATE_IMAGE_TOOL])
 
 /** web_search and org_search need Search switched on and a Tavily or SerpAPI key to work. */
 function hasSearchApiKey(settings: Settings): boolean {
@@ -180,13 +190,16 @@ function newActiveStream(conversationId: string): ActiveStream {
  * left to finish on its own (its tool was told through `signal`) and the
  * turn gets STOPPED_TOOL_RESULT right away.
  */
+export type ToolExecutor = (tc: ToolCall, signal: AbortSignal, options?: ToolRunOptions) => Promise<ToolCall>
+
 export async function runToolUntilStopped(
-  toolExecutor: (tc: ToolCall, signal: AbortSignal) => Promise<ToolCall>,
+  toolExecutor: ToolExecutor,
   tc: ToolCall,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options?: ToolRunOptions
 ): Promise<{ toolCall: ToolCall; stopped: boolean }> {
   if (signal.aborted) return { toolCall: { ...tc, result: STOPPED_TOOL_RESULT }, stopped: true }
-  const running = toolExecutor(tc, signal)
+  const running = toolExecutor(tc, signal, options)
   // A tool that fails after Stop has nobody waiting on it.
   running.catch(() => {})
   let onAbort: (() => void) | undefined
@@ -246,6 +259,27 @@ function groupToolRounds(toolCalls: ToolCall[], offsetOf: (tc: ToolCall) => numb
   return rounds
 }
 
+/**
+ * The images a round's tool calls made, as a user message to follow the
+ * round's tool results (tool results can only hold text). Null when the
+ * round made none, or all of them have since been removed. Live rounds and
+ * replayed ones build it alike, so the provider's prompt cache still matches.
+ */
+export function buildToolImagesMessage(
+  toolCalls: ToolCall[],
+  imageUrl: (image: ToolResultImage) => string | null
+): LLMMessage | null {
+  const parts: Array<LLMTextContentPart | LLMImageUrlContentPart> = []
+  for (const tc of toolCalls) {
+    const image = toolResultImage(tc)
+    const url = image ? imageUrl(image) : null
+    if (!url) continue
+    parts.push({ type: 'text', text: toolImageLabel(tc) }, { type: 'image_url', image_url: { url } })
+  }
+  if (parts.length === 0) return null
+  return { role: 'user', content: [{ type: 'text', text: TOOL_IMAGES_NOTE }, ...parts] }
+}
+
 /** Which of a replayed reply's assistant messages wants its reasoning. */
 export interface PastReasoningSlot {
   /** Position among the reply's assistant messages, from 0. */
@@ -290,12 +324,16 @@ export function savedReasoningLookup(saved: SavedReasoning, fillEmpty = false): 
  * With `reasoning`, each assistant message carries its round's reasoning
  * fields (see PastReasoning) after the others, where the live request had
  * them, so the message is byte for byte what the provider saw.
+ *
+ * With `toolImagesMessage`, a round whose calls made images (for a model
+ * that can see them) is followed by them, as the live loop sent them.
  */
 export function buildPastReplyMessages(
   content: string,
   toolCalls: ToolCall[] | undefined,
   usedIds: Set<string> = new Set(),
-  reasoning?: PastReasoning
+  reasoning?: PastReasoning,
+  toolImagesMessage?: (round: ToolCall[]) => LLMMessage | null
 ): LLMMessage[] {
   let assistantCount = 0
   const reasoningFor = (round: number | null, final: boolean): ReasoningEcho => {
@@ -339,6 +377,8 @@ export function buildPastReplyMessages(
         tool_call_id: ids[k]
       })
     })
+    const imagesMessage = toolImagesMessage?.(round)
+    if (imagesMessage) messages.push(imagesMessage)
     cursor = offset
   }
 
@@ -572,12 +612,38 @@ export class LlmService {
     this.timeZone = deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   }
 
+  /** The per-model Vision switch; 'auto' unless set. */
+  private visionMode(settings: Settings, provider: ProviderName, model: string): VisionMode {
+    return settings.providers?.[provider]?.modelOptions?.[model]?.vision ?? 'auto'
+  }
+
   /**
-   * Whether images go to the model as images. Cloud and custom servers take
-   * them; a local model only when its server says it has vision.
+   * Whether pictures the user attaches go to the model as images. On Auto,
+   * cloud and custom servers get them unless the server says the model takes
+   * no images; a local model only when its server says it has vision.
    */
-  private acceptsImages(provider: ProviderName, info: ModelInfo): boolean {
-    return LOCAL_PROVIDERS.has(provider) ? info.capabilities.vision === true : true
+  private acceptsImages(settings: Settings, provider: ProviderName, model: string, info: ModelInfo): boolean {
+    const mode = this.visionMode(settings, provider, model)
+    if (mode !== 'auto') return mode === 'on'
+    return LOCAL_PROVIDERS.has(provider) ? info.capabilities.vision === true : info.capabilities.vision !== false
+  }
+
+  /**
+   * Whether the model is shown images its tools made (drawings, generated
+   * pictures). Stricter than for attachments: these come unasked, and a model
+   * that can't take images would fail the turn, so on Auto only when the
+   * server says the model takes images.
+   */
+  private showsToolImages(settings: Settings, provider: ProviderName, model: string, info: ModelInfo): boolean {
+    const mode = this.visionMode(settings, provider, model)
+    if (mode !== 'auto') return mode === 'on'
+    return info.capabilities.vision === true
+  }
+
+  /** A stored tool image as a data: URL for the provider; null when it was removed. */
+  private toolImageUrl(image: ToolResultImage): string | null {
+    const blob = this.getAttachmentBlob(image.blobId)
+    return blob ? `data:${blob.mimeType};base64,${blob.data.toString('base64')}` : null
   }
 
   /** The context window set for a local model, or undefined (left to its server). */
@@ -721,7 +787,8 @@ export class LlmService {
     content: string,
     attachments: Attachment[] | undefined,
     acceptsImages: boolean,
-    sentAt: string | null
+    sentAt: string | null,
+    withImageIds = false
   ): LLMMessageContent {
     const parts: Array<LLMTextContentPart | LLMImageUrlContentPart> = []
     let text: string[] = sentAt ? [`<sent_at>${sentAt}</sent_at>`] : []
@@ -732,7 +799,9 @@ export class LlmService {
 
     const images = (attachments ?? []).filter((attachment) => this.isImageAttachment(attachment))
     images.forEach((image, index) => {
-      const label = `Image ${index + 1}: ${image.name}`
+      // With generate_image offered, the model can pass an attached picture on to edit.
+      const id = withImageIds && image.blobId && !image.removed ? ` (image_id: ${imageIdFor(image.blobId)})` : ''
+      const label = `Image ${index + 1}: ${image.name}${id}`
       const url = this.imageDataUrl(image)
       if (!url) {
         text.push(`${label} [removed by the user to free space]`)
@@ -763,7 +832,7 @@ export class LlmService {
     request: LLMRequest,
     channel: string,
     sink: StreamSink,
-    toolExecutor: (tc: ToolCall, signal: AbortSignal) => Promise<ToolCall>
+    toolExecutor: ToolExecutor
   ): Promise<void> {
     const provider = this.createProvider(request.provider)
     const settings = this.getSettings()
@@ -796,9 +865,14 @@ export class LlmService {
         return
       }
       let contextLength = this.effectiveContextLength(request.provider, info, windowSetting)
-      const messages = this.buildHistory(request, settings, this.acceptsImages(request.provider, info))
       const tools = this.toolsFor(settings, request.provider, request.model, info)
       const availableToolNames = new Set(tools.map((tool) => tool.function.name))
+      const imagesShownToModel = this.showsToolImages(settings, request.provider, request.model, info)
+      const messages = this.buildHistory(request, settings, {
+        acceptsImages: this.acceptsImages(settings, request.provider, request.model, info),
+        showsToolImages: imagesShownToModel,
+        imageIds: availableToolNames.has(GENERATE_IMAGE_TOOL)
+      })
 
       for (let round = 1; ; round++) {
         // Every round: one turn's own tool results can outgrow the window.
@@ -949,6 +1023,7 @@ export class LlmService {
 
         // Execute each tool call and collect results
         const budgetNotice = buildToolCallBudgetNotice(previousToolCalls, totalToolCalls)
+        const executedCalls: ToolCall[] = []
         for (const [index, tc] of collectedToolCalls.entries()) {
           // Stopped while an earlier tool ran: run nothing else.
           if (stream.cancelled) {
@@ -959,7 +1034,7 @@ export class LlmService {
           const withinBudget = index < remainingBudget
           const startedAt = Date.now()
           const ran = withinBudget && availableToolNames.has(tc.name)
-            ? await runToolUntilStopped(toolExecutor, tc, stream.controller.signal)
+            ? await runToolUntilStopped(toolExecutor, tc, stream.controller.signal, { imagesShownToModel })
             : null
           const executed: ToolCall = !withinBudget
             ? { ...tc, round, result: { error: TOOL_LIMIT_REACHED_ERROR, code: 'LIMIT_REACHED' } }
@@ -975,6 +1050,8 @@ export class LlmService {
                     ? `Tool "${tc.name}" is disabled in Settings.`
                     : !hasSearchApiKey(settings) && SEARCH_TOOLS_REQUIRING_API_KEYS.has(tc.name)
                     ? `Tool "${tc.name}" needs a Tavily or SerpAPI key in Settings.`
+                    : tc.name === GENERATE_IMAGE_TOOL && imageGenerationProblem(settings)
+                    ? imageGenerationProblem(settings)!
                     : `Tool "${tc.name}" is not available for this request.`,
                   code: 'PERMISSION_DENIED'
                 }
@@ -995,6 +1072,13 @@ export class LlmService {
             tool_call_id: tc.id
           }
           messages.push(toolMessage)
+          executedCalls.push(executed)
+        }
+
+        // Images the round's tools made, for a model that can look at them.
+        if (imagesShownToModel && !stream.cancelled) {
+          const imagesMessage = buildToolImagesMessage(executedCalls, (image) => this.toolImageUrl(image))
+          if (imagesMessage) messages.push(imagesMessage)
         }
 
         // Stopped while the last tool ran: don't start another round.
@@ -1016,7 +1100,11 @@ export class LlmService {
    * for everything before it: it joins the system prompt, and earlier
    * messages are left out.
    */
-  private buildHistory(request: LLMRequest, settings: Settings, acceptsImages: boolean): LLMMessage[] {
+  private buildHistory(
+    request: LLMRequest,
+    settings: Settings,
+    images: { acceptsImages: boolean; showsToolImages: boolean; imageIds: boolean }
+  ): LLMMessage[] {
     const summaryIndex = request.messages.map((msg) => msg.role).lastIndexOf('system')
     const summary = summaryIndex >= 0 ? request.messages[summaryIndex].content : null
 
@@ -1035,7 +1123,10 @@ export class LlmService {
     for (const msg of request.messages.slice(summaryIndex + 1)) {
       if (msg.role === 'user') {
         const sentAt = formatMessageTime(msg.timestamp, this.timeZone)
-        messages.push({ role: msg.role, content: this.buildUserMessageContent(msg.content, msg.attachments, acceptsImages, sentAt) })
+        messages.push({
+          role: msg.role,
+          content: this.buildUserMessageContent(msg.content, msg.attachments, images.acceptsImages, sentAt, images.imageIds)
+        })
         continue
       }
 
@@ -1053,7 +1144,10 @@ export class LlmService {
         const reasoning = saved
           ? savedReasoningLookup(saved, reasoningRequired)
           : reasoningRequired ? splitThinkingBlocks(msg.thinking) : undefined
-        messages.push(...buildPastReplyMessages(content, msg.toolCalls, replayedToolCallIds, reasoning))
+        const toolImages = images.showsToolImages
+          ? (round: ToolCall[]) => buildToolImagesMessage(round, (image) => this.toolImageUrl(image))
+          : undefined
+        messages.push(...buildPastReplyMessages(content, msg.toolCalls, replayedToolCallIds, reasoning, toolImages))
       }
     }
     return messages
@@ -1062,6 +1156,7 @@ export class LlmService {
   private availableTools(settings: Settings): ToolDefinition[] {
     return this.withDynamicToolDescriptions(getToolDefinitions(), settings).filter((tool) =>
       (!SEARCH_TOOLS_REQUIRING_API_KEYS.has(tool.function.name) || (settings.searchToolsEnabled && hasSearchApiKey(settings)))
+      && (tool.function.name !== GENERATE_IMAGE_TOOL || imageGenerationProblem(settings) === null)
       && !(settings.offlineMode && isNetworkTool(tool.function.name, settings))
     )
   }
@@ -1087,9 +1182,15 @@ export class LlmService {
       if (stream.cancelled) return null
       const windowSetting = this.contextWindowSetting(settings, request.provider, request.model)
       const contextLength = this.effectiveContextLength(request.provider, info, windowSetting)
-      const acceptsImages = this.acceptsImages(request.provider, info)
+      const tools = this.toolsFor(settings, request.provider, request.model, info)
+      // The same history the chat's replies send, so it can be read from the cache.
+      const images = {
+        acceptsImages: this.acceptsImages(settings, request.provider, request.model, info),
+        showsToolImages: this.showsToolImages(settings, request.provider, request.model, info),
+        imageIds: tools.some((tool) => tool.function.name === GENERATE_IMAGE_TOOL)
+      }
 
-      const messages = this.buildHistory(request, settings, acceptsImages)
+      const messages = this.buildHistory(request, settings, images)
       const instruction: LLMMessage = { role: 'user', content: compactionPrompt() }
 
       // The chat may already be past the window: shorten old tool results, then
@@ -1126,8 +1227,7 @@ export class LlmService {
       const summary = text.trim()
       if (!summary) throw new Error('The model returned an empty summary, so nothing was compacted.')
 
-      const tools = this.toolsFor(settings, request.provider, request.model, info)
-      const after = this.buildHistory({ ...request, messages: [{ role: 'system', content: summary, timestamp: '' }] }, settings, acceptsImages)
+      const after = this.buildHistory({ ...request, messages: [{ role: 'system', content: summary, timestamp: '' }] }, settings, images)
       return { summary, usage: { ...estimateUsage(after, tools, ''), contextLength } }
     } finally {
       if (this.activeStreams.get(channel) === stream) this.activeStreams.delete(channel)

@@ -21,6 +21,7 @@ import { registerFsHandlers, getWorkspaceService } from './ipc/fs'
 import { registerLlmHandlers } from './ipc/llm'
 import { cancelAllTurns, cancelConversationTurn, registerTurnHandlers, shutdownTurns } from './ipc/turns'
 import { initSearchService } from './ipc/search'
+import { initImageGenerationService } from './services/ImageGenerationService'
 import { registerMcpHandlers, getMcpService } from './ipc/mcp'
 import { registerCustomToolHandlers, getCustomToolService } from './ipc/customTools'
 import { registerTransferHandlers } from './ipc/transfer'
@@ -431,6 +432,8 @@ function registerIpcHandlers(): void {
 
   // 5. Search (needs settings for API keys)
   initSearchService(getCurrentSettings)
+  // Image generation (uses the OpenRouter or OpenAI key from Providers)
+  initImageGenerationService(getCurrentSettings)
 
   // 6. MCP connections (registers each server's tools in the tool registry)
   // Sign-in tokens live next to settings.json (so portable mode keeps them together).

@@ -3,8 +3,10 @@ import { ChevronDown, ChevronRight, ChevronUp, FoldVertical, Paperclip } from 'l
 import type { Attachment, ImageAttachment, Message, ToolCall } from '@/types'
 import { ToolCallBurst } from './ToolCallBurst'
 import { SvgFigure } from './SvgFigure'
+import { ImageFigure } from './ImageFigure'
 import { imageSrc } from '@/lib/attachments'
 import { svgDrawingOf, type SvgDrawing } from '@/lib/svgDrawing'
+import { generatedImageOf, type GeneratedImage } from '@/lib/toolImages'
 import { burstSummaryText, groupToolRuns } from '@/lib/toolDisplay'
 import { codeBlockHtml, copyCodeOnClick, renderMarkdown, splitFencedCode } from '@/lib/markdown'
 import {
@@ -50,6 +52,7 @@ type DisplaySegment =
   | Extract<Segment, { kind: 'text' }>
   | { kind: 'tools'; toolCalls: ToolCall[] }
   | { kind: 'drawing'; toolCall: ToolCall; drawing: SvgDrawing }
+  | { kind: 'image'; toolCall: ToolCall; image: GeneratedImage }
 
 type CollapsedPreviewBlock =
   | { kind: 'text'; content: string }
@@ -150,10 +153,16 @@ function buildSegments(content: string, toolCalls: ToolCall[]): Segment[] {
 function groupSegments(segments: Segment[]): DisplaySegment[] {
   // A drawing is content, not a step: it stays out of the bursts around it.
   // A draw_svg call that failed has no drawing and shows as an ordinary call.
-  return groupToolRuns(segments, (seg) => (seg.kind === 'tool' && !svgDrawingOf(seg.toolCall) ? seg.toolCall : undefined))
+  // So is a generated image, once its call has finished.
+  const isFigure = (toolCall: ToolCall) => !!svgDrawingOf(toolCall) || !!generatedImageOf(toolCall)
+  return groupToolRuns(segments, (seg) => (seg.kind === 'tool' && !isFigure(seg.toolCall) ? seg.toolCall : undefined))
     .map((item): DisplaySegment => {
       if (Array.isArray(item)) return { kind: 'tools', toolCalls: item }
-      if (item.kind === 'tool') return { kind: 'drawing', toolCall: item.toolCall, drawing: svgDrawingOf(item.toolCall)! }
+      if (item.kind === 'tool') {
+        const image = generatedImageOf(item.toolCall)
+        if (image) return { kind: 'image', toolCall: item.toolCall, image }
+        return { kind: 'drawing', toolCall: item.toolCall, drawing: svgDrawingOf(item.toolCall)! }
+      }
       return item
     })
 }
@@ -228,6 +237,10 @@ export function MessageBubble({
       }
       if (seg.kind === 'drawing') {
         blocks.push({ kind: 'tool', content: `[Drawing] ${seg.drawing.title}` })
+        continue
+      }
+      if (seg.kind === 'image') {
+        blocks.push({ kind: 'tool', content: `[Image] ${seg.image.title}` })
         continue
       }
 
@@ -530,6 +543,9 @@ export function MessageBubble({
               if (seg.kind === 'drawing') {
                 return <SvgFigure key={seg.toolCall.id || `drawing-${i}`} drawing={seg.drawing} toolCall={seg.toolCall} />
               }
+              if (seg.kind === 'image') {
+                return <ImageFigure key={seg.toolCall.id || `image-${i}`} image={seg.image} toolCall={seg.toolCall} />
+              }
 
               // Text segment
               const isLastTextSegment = i === segments.length - 1 && seg.kind === 'text'
@@ -579,7 +595,7 @@ export function MessageBubble({
             )}
 
             {/* A finished reply with only reasoning or tool calls; its saved text is empty. */}
-            {!isStreaming && !message.content.trim() && !segments.some((seg) => seg.kind === 'drawing') && (
+            {!isStreaming && !message.content.trim() && !segments.some((seg) => seg.kind === 'drawing' || seg.kind === 'image') && (
               <div className="message-bubble assistant">
                 <span className="text-xs italic text-soft-charcoal/50">No text response</span>
               </div>

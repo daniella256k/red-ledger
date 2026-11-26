@@ -3,6 +3,7 @@ import { SectionToggle } from './settings/controls'
 import { useProviderModels } from './settings/useProviderModels'
 import { ProviderSection } from './settings/ProviderSection'
 import { SearchSection } from './settings/SearchSection'
+import { ImagesSection } from './settings/ImagesSection'
 import { McpConnectionsSection } from './settings/McpConnectionsSection'
 import { CustomToolsSection } from './settings/CustomToolsSection'
 import { AdvancedSection } from './settings/AdvancedSection'
@@ -44,6 +45,7 @@ export function SettingsPanel() {
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
         <ProviderSection settings={settings} saveSettings={saveSettings} {...providerModels} />
         <SearchSection settings={settings} saveSettings={saveSettings} />
+        <ImagesSection settings={settings} saveSettings={saveSettings} />
 
         <SectionToggle
           label="Connections"

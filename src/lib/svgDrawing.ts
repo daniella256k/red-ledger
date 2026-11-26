@@ -136,10 +136,10 @@ export function checkSvgSource(source: string): string | null {
   return problem ? `The SVG is not well-formed: ${problem}.` : null
 }
 
-/** The drawing's title, cut to one short line. */
-export function drawingTitle(raw: unknown): string {
+/** The drawing's (or image's) title, cut to one short line. */
+export function drawingTitle(raw: unknown, fallback = DEFAULT_TITLE): string {
   const title = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : ''
-  if (!title) return DEFAULT_TITLE
+  if (!title) return fallback
   return title.length > 120 ? `${title.slice(0, 117)}...` : title
 }
 

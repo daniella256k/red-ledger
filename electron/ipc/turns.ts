@@ -1,6 +1,8 @@
 import { BrowserWindow } from 'electron'
 import { TurnService } from '../services/TurnService'
 import { executeTool } from '../lib/tools/executor'
+import type { ToolImages } from '../lib/tools/registry'
+import { rasterizeSvg } from '../services/SvgRasterizer'
 import { getWorkspaceService } from './fs'
 import { getConversationService } from './db'
 import { getLlmService } from './llm'
@@ -63,7 +65,7 @@ export function registerTurnHandlers(deps: {
     llm: getLlmService(),
     getSettings: deps.getSettings,
     getOpenWorkspace: () => getWorkspaceService().getWorkspacePath(),
-    createToolRunner: (replyMessageId, workspaceRoot) => {
+    createToolRunner: (replyMessageId, workspaceRoot, conversationId) => {
       // Pinned to the chat's own folder, so switching chats (and so the open
       // folder) mid-reply can't redirect its tools. File changes are recorded
       // under the reply so they can be undone.
@@ -72,9 +74,17 @@ export function registerTurnHandlers(deps: {
         : null
       const workspace = getWorkspaceService().snapshot(history)
       workspace.setWorkspacePath(workspaceRoot)
-      return (toolCall, signal) => {
+      // Images tools make are kept with the reply; source images come from this chat only.
+      const conversations = getConversationService()
+      const imageStore = {
+        save: (data: Buffer, mimeType: string) => conversations.storeMessageImage(replyMessageId, data, mimeType),
+        find: (imageId: string) => conversations.findConversationImage(conversationId, imageId),
+        renderSvg: (svg: string) => rasterizeSvg(svg)
+      }
+      return (toolCall, signal, options) => {
         const win = deps.getWindow()
-        return executeTool(toolCall, { win: win && !win.isDestroyed() ? win : null, workspace, signal })
+        const images: ToolImages = { ...imageStore, shownToModel: options?.imagesShownToModel === true }
+        return executeTool(toolCall, { win: win && !win.isDestroyed() ? win : null, workspace, signal, images })
       }
     },
     getProfileName: (profileId) => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import type { StreamSink } from './LlmService'
+import type { StreamSink, ToolExecutor } from './LlmService'
 import type { ConversationService } from './ConversationService'
 import type { LlmService } from './LlmService'
 import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
@@ -17,7 +17,6 @@ import type {
   SavedReasoning,
   Settings,
   StreamChunk,
-  ToolCall,
   TurnEvent,
   TurnKind,
   TurnPhase,
@@ -49,7 +48,7 @@ export interface TurnServiceDeps {
    * Runs a reply's tool calls in the chat's folder, recording the files they
    * change under the reply so they can be undone.
    */
-  createToolRunner: (replyMessageId: string, workspaceRoot: string | null) => (toolCall: ToolCall, signal: AbortSignal) => Promise<ToolCall>
+  createToolRunner: (replyMessageId: string, workspaceRoot: string | null, conversationId: string) => ToolExecutor
   /** Name of the context profile a chat's system prompt is built from. */
   getProfileName: (profileId: string | null | undefined) => string | null
   /** Sends an event to the page. */
@@ -231,7 +230,7 @@ export class TurnService {
 
     const reply = conversations.createMessage({ conversationId, role: 'assistant', content: '' })
     const turn = this.register(conversationId, 'reply', reply.id)
-    const runTool = this.deps.createToolRunner(reply.id, workspaceRoot)
+    const runTool = this.deps.createToolRunner(reply.id, workspaceRoot, conversationId)
 
     turn.done = this.runReply(turn, llmRequest, runTool)
     this.emitConversation(conversationId)
@@ -343,7 +342,7 @@ export class TurnService {
   private async runReply(
     turn: RunningTurn,
     request: LLMRequest,
-    runTool: (toolCall: ToolCall, signal: AbortSignal) => Promise<ToolCall>
+    runTool: ToolExecutor
   ): Promise<void> {
     const sink: StreamSink = {
       send: (chunk) => this.onChunk(turn, chunk),

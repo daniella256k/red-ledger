@@ -1156,6 +1156,40 @@ export class ConversationService {
     this.fileHistory.pruneUnusedVersions()
   }
 
+  /**
+   * Stores an image a tool made (a generated picture, a drawing rendered for
+   * the model) under the reply that made it, so it lives and goes with that
+   * message like an attached image. Returns its id.
+   */
+  storeMessageImage(messageId: string, data: Buffer, mimeType: string): string {
+    if (!isImageMimeType(mimeType)) throw new Error(`Unsupported image type: ${mimeType}`)
+    const store = this.db.transaction(() => {
+      const blobId = this.putBlob(data, mimeType)
+      this.linkBlobs(messageId, [blobId])
+      return blobId
+    })
+    return store()
+  }
+
+  /**
+   * An image used anywhere in the chat (attached or made by a tool), by its
+   * full id or the start of it. Null when no image matches, or more than one.
+   */
+  findConversationImage(conversationId: string, idPrefix: string): (AttachmentBlob & { blobId: string }) | null {
+    if (!/^[0-9a-f]{1,64}$/.test(idPrefix)) return null
+    const rows = this.stmt(
+      'findConversationImage',
+      `SELECT DISTINCT mb.blob_id
+         FROM message_blobs mb
+         JOIN messages m ON m.id = mb.message_id
+        WHERE m.conversation_id = ? AND substr(mb.blob_id, 1, ?) = ?
+        LIMIT 2`
+    ).all(conversationId, idPrefix.length, idPrefix) as Array<{ blob_id: string }>
+    if (rows.length !== 1) return null
+    const blob = this.getAttachmentBlob(rows[0].blob_id)
+    return blob ? { ...blob, blobId: rows[0].blob_id } : null
+  }
+
   getAttachmentBlob(blobId: string): AttachmentBlob | null {
     if (!BLOB_ID_PATTERN.test(blobId)) return null
     const row = this.stmt(

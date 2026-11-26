@@ -1,8 +1,11 @@
-import { dialog, BrowserWindow } from 'electron'
+import { dialog, BrowserWindow, ClipboardItem, clipboard, nativeImage } from 'electron'
 import { writeFile } from 'fs/promises'
 import { handleIpc } from './typedIpc'
 import { assertString } from './validate'
 import { drawingFileName } from '../../src/lib/svgDrawing'
+import { BLOB_ID_PATTERN } from '../../src/lib/attachments'
+import { imageExtension } from '../../src/lib/toolImages'
+import { getConversationService } from './db'
 
 /** Largest drawing file the page may ask to save. */
 const MAX_DRAWING_BYTES = 64 * 1024 * 1024
@@ -14,6 +17,49 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
  * in a save dialog, so the page never names a path itself.
  */
 export function registerDrawingHandlers(): void {
+  // Copied here: the page can't read the bytes of an rl-blob: image back off a canvas.
+  handleIpc('drawing:copyImage', async (_event, blobIdRaw) => {
+    const blobId = assertString(blobIdRaw, 'blobId')
+    if (!BLOB_ID_PATTERN.test(blobId)) throw new Error('Invalid image id')
+    const blob = getConversationService().getAttachmentBlob(blobId)
+    if (!blob) throw new Error('This image is no longer stored.')
+    const image = nativeImage.createFromBuffer(blob.data)
+    if (image.isEmpty()) throw new Error('This kind of image can not be copied. Save it instead.')
+    const png = new Uint8Array(image.toPNG())
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })])
+  })
+
+  // A generated image: the page names it by its stored id, never sends bytes or a path.
+  handleIpc('drawing:saveImage', async (event, blobIdRaw, nameRaw) => {
+    const blobId = assertString(blobIdRaw, 'blobId')
+    assertString(nameRaw, 'name')
+    if (!BLOB_ID_PATTERN.test(blobId)) throw new Error('Invalid image id')
+    const blob = getConversationService().getAttachmentBlob(blobId)
+    if (!blob) return { ok: false, canceled: false, error: 'This image is no longer stored.' } as const
+
+    const extension = imageExtension(blob.mimeType)
+    const win = BrowserWindow.fromWebContents(event.sender) || null
+    const dialogOptions = {
+      title: 'Save Image',
+      defaultPath: `${drawingFileName(nameRaw)}.${extension}`,
+      filters: [
+        { name: `${extension.toUpperCase()} Image`, extensions: [extension] },
+        { name: 'All Files', extensions: ['*'] }
+      ]
+    }
+    const result = win
+      ? await dialog.showSaveDialog(win, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions)
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true } as const
+
+    try {
+      await writeFile(result.filePath, blob.data)
+      return { ok: true, path: result.filePath } as const
+    } catch (err) {
+      return { ok: false, canceled: false, error: err instanceof Error ? err.message : String(err) } as const
+    }
+  })
+
   handleIpc('drawing:save', async (event, nameRaw, formatRaw, data) => {
     assertString(nameRaw, 'name')
     if (formatRaw !== 'svg' && formatRaw !== 'png') throw new Error('format must be "svg" or "png"')

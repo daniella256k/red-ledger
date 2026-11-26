@@ -6,6 +6,7 @@ import type {
   ProviderName,
   ProviderSettings,
   ModelOptions,
+  ImageGenerationSettings,
   McpServerConfig
 } from '../../src/types'
 import {
@@ -17,6 +18,7 @@ import {
 } from '../../src/lib/mcpConfig'
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_NAMES, isProviderName } from '../../src/lib/providers'
 import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '../../src/lib/modelOptions'
+import { DEFAULT_IMAGE_MODELS, isImageGenerationProvider } from '../../src/lib/toolImages'
 
 const DEFAULT_SETTINGS: Settings = {
   activeProvider: DEFAULT_PROVIDER,
@@ -68,6 +70,12 @@ const DEFAULT_SETTINGS: Settings = {
   advancedSectionExpanded: false,
   connectionsSectionExpanded: false,
   customToolsSectionExpanded: false,
+  imagesSectionExpanded: false,
+  imageGeneration: {
+    enabled: false,
+    provider: 'openrouter',
+    model: DEFAULT_IMAGE_MODELS.openrouter
+  },
   mcpServers: []
 }
 
@@ -396,6 +404,7 @@ export function sanitizeModelOptions(value: unknown): ModelOptions | null {
     options.contextWindow = raw.contextWindow
   }
   if (raw.tools === 'on' || raw.tools === 'off') options.tools = raw.tools
+  if (raw.vision === 'on' || raw.vision === 'off') options.vision = raw.vision
   return Object.keys(options).length > 0 ? options : null
 }
 
@@ -405,6 +414,20 @@ function sanitizeModelOptionsField(value: unknown): Pick<ProviderSettings, 'mode
     .map(([model, options]) => [model.trim(), sanitizeModelOptions(options)] as const)
     .filter((entry): entry is readonly [string, ModelOptions] => entry[0].length > 0 && entry[1] !== null)
   return entries.length > 0 ? { modelOptions: Object.fromEntries(entries) } : {}
+}
+
+/** Image generation settings, each field falling back to its default; a blank model takes the provider's default. */
+export function sanitizeImageGeneration(value: unknown): ImageGenerationSettings {
+  const raw = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  const provider = isImageGenerationProvider(raw.provider) ? raw.provider : DEFAULT_SETTINGS.imageGeneration.provider
+  const model = typeof raw.model === 'string' ? raw.model.trim() : ''
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_SETTINGS.imageGeneration.enabled,
+    provider,
+    model: model || DEFAULT_IMAGE_MODELS[provider]
+  }
 }
 
 function sanitizeMcpServer(value: unknown, index: number): McpServerConfig | null {
@@ -555,6 +578,10 @@ export function sanitizeSettings(settings: Partial<Settings> | undefined): Setti
     customToolsSectionExpanded: typeof s.customToolsSectionExpanded === 'boolean'
       ? s.customToolsSectionExpanded
       : DEFAULT_SETTINGS.customToolsSectionExpanded,
+    imagesSectionExpanded: typeof s.imagesSectionExpanded === 'boolean'
+      ? s.imagesSectionExpanded
+      : DEFAULT_SETTINGS.imagesSectionExpanded,
+    imageGeneration: sanitizeImageGeneration(s.imageGeneration),
     mcpServers: sanitizeMcpServers(s.mcpServers)
   }
 }

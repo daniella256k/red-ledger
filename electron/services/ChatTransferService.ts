@@ -6,9 +6,26 @@ import type {
 } from '../../src/types'
 import type { ConversationService } from './ConversationService'
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, isProviderName } from '../../src/lib/providers'
-import { isImageMimeType } from '../../src/lib/attachments'
+import { BLOB_ID_PATTERN, isImageMimeType } from '../../src/lib/attachments'
+import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
+import { sniffImageMimeType, toolResultImage } from '../../src/lib/toolImages'
+import { createHash } from 'crypto'
 
 export type ChatExportFormat = 'markdown' | 'xml'
+
+/**
+ * An image a tool call made (a generated picture, a drawing rendered for the
+ * model), carried in the file by its stored id so the call's result still
+ * points at it after import.
+ */
+export interface ExportedToolImage {
+  blobId: string
+  mimeType: string
+  dataUrl: string
+}
+
+/** Largest tool image taken from a file. */
+const MAX_IMPORTED_TOOL_IMAGE_BYTES = 25 * 1024 * 1024
 
 export interface ImportedConversation {
   conversation: Conversation
@@ -35,7 +52,24 @@ export class ChatTransferService {
       return serializeMarkdown(conversation, this.conversations.listMessages(conversationId))
     }
     const { messages, activeMessageId } = this.conversations.exportMessages(conversationId)
-    return serializeXml(conversation, messages, activeMessageId)
+    return serializeXml(conversation, messages, activeMessageId, (message) => this.toolImagesOf(message))
+  }
+
+  /** The stored images a message's tool calls made, each once; removed ones are left out. */
+  private toolImagesOf(message: Message): ExportedToolImage[] {
+    const images = new Map<string, ExportedToolImage>()
+    for (const toolCall of parseStoredToolCalls(message.toolCalls) ?? []) {
+      const image = toolResultImage(toolCall)
+      if (!image || images.has(image.blobId)) continue
+      const blob = this.conversations.getAttachmentBlob(image.blobId)
+      if (!blob) continue
+      images.set(image.blobId, {
+        blobId: image.blobId,
+        mimeType: blob.mimeType,
+        dataUrl: `data:${blob.mimeType};base64,${blob.data.toString('base64')}`
+      })
+    }
+    return [...images.values()]
   }
 
   /**
@@ -88,6 +122,9 @@ export class ChatTransferService {
         parentId
       })
       if (message.id) importedIds.set(message.id, created.id)
+      for (const image of message.toolImages ?? []) {
+        this.conversations.storeMessageImage(created.id, image.data, image.mimeType)
+      }
     }
 
     const activeMessageId = parsed.activeMessageId && importedIds.get(parsed.activeMessageId)
@@ -218,7 +255,12 @@ function prettifyJson(raw: string): string {
 /** 2 added message ids, parent ids and the active message, so branches survive. */
 const XML_VERSION = '2'
 
-function serializeXml(conversation: Conversation, messages: Message[], activeMessageId: string | null): string {
+function serializeXml(
+  conversation: Conversation,
+  messages: Message[],
+  activeMessageId: string | null,
+  toolImagesOf: (message: Message) => ExportedToolImage[] = () => []
+): string {
   const lines: string[] = []
   lines.push('<?xml version="1.0" encoding="UTF-8"?>')
   lines.push(`<redLedgerChat version="${XML_VERSION}">`)
@@ -264,6 +306,15 @@ function serializeXml(conversation: Conversation, messages: Message[], activeMes
       }
       lines.push('      </attachments>')
     }
+    // Images its tool calls made; their results name them by blobId.
+    const toolImages = message.toolCalls ? toolImagesOf(message) : []
+    if (toolImages.length > 0) {
+      lines.push('      <toolImages>')
+      for (const image of toolImages) {
+        lines.push(`        <toolImage blobId="${escapeAttr(image.blobId)}" mimeType="${escapeAttr(image.mimeType)}">${cdata(image.dataUrl)}</toolImage>`)
+      }
+      lines.push('      </toolImages>')
+    }
     lines.push('    </message>')
   }
   lines.push('  </messages>')
@@ -306,6 +357,8 @@ interface ParsedChat {
     thinking?: string
     toolCalls?: string
     attachments?: Attachment[]
+    /** Images its tool calls made, checked against their blobId. */
+    toolImages?: Array<{ data: Buffer; mimeType: string }>
   }>
 }
 
@@ -372,10 +425,18 @@ function parseMessageNode(node: XmlNode): ParsedChat['messages'][number] {
         .filter((a): a is Attachment => a !== null)
     : undefined
 
+  const toolImagesNode = toolCalls ? findChild(node, 'toolImages') : undefined
+  const toolImages = toolImagesNode
+    ? findChildren(toolImagesNode, 'toolImage')
+        .map(parseToolImageNode)
+        .filter((image): image is { data: Buffer; mimeType: string } => image !== null)
+    : []
+
   return {
     ...tree,
     role: roleRaw,
     content,
+    ...(toolImages.length > 0 ? { toolImages } : {}),
     thinking: thinking && thinking.length > 0 ? thinking : undefined,
     toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
     attachments: attachments && attachments.length > 0 ? attachments : undefined
@@ -407,6 +468,23 @@ function parseAttachmentNode(node: XmlNode): Attachment | null {
     name,
     content
   }
+}
+
+/**
+ * A tool image from the file, kept only when its bytes are an image and hash
+ * to the id the tool results use (so they point at exactly this picture).
+ */
+function parseToolImageNode(node: XmlNode): { data: Buffer; mimeType: string } | null {
+  const blobId = node.attrs.blobId?.trim() ?? ''
+  if (!BLOB_ID_PATTERN.test(blobId)) return null
+  const match = /^data:[^;,]+;base64,(.*)$/s.exec(node.text.trim())
+  if (!match) return null
+  const data = Buffer.from(match[1], 'base64')
+  if (data.length === 0 || data.length > MAX_IMPORTED_TOOL_IMAGE_BYTES) return null
+  const mimeType = sniffImageMimeType(data)
+  if (!mimeType) return null
+  if (createHash('sha256').update(data).digest('hex') !== blobId) return null
+  return { data, mimeType }
 }
 
 function findChild(node: XmlNode, tag: string): XmlNode | undefined {

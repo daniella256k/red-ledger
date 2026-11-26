@@ -26,6 +26,37 @@ export interface ToolContext {
    * for (dialogs, MCP calls), so a stopped reply does nothing more.
    */
   signal?: AbortSignal
+  /** Images for tools that make or use them; absent where there is no chat to keep them in. */
+  images?: ToolImages
+}
+
+/** A stored image a tool made or reads. */
+export interface ToolImage {
+  blobId: string
+  mimeType: string
+  data: Buffer
+}
+
+/** What tools that make or use images get from the turn they run in. */
+export interface ToolImages {
+  /**
+   * Whether this turn's model is shown images from tool results. A tool that
+   * makes an image only for the model to look at (a drawing rendered to PNG)
+   * skips the work when not.
+   */
+  shownToModel: boolean
+  /** Keeps an image with the reply being written; returns its stored id. */
+  save(data: Buffer, mimeType: string): string
+  /** An image in this chat (attached or made by a tool) by its image_id; null when none or several match. */
+  find(imageId: string): ToolImage | null
+  /** A draw_svg drawing as a PNG, the way the chat shows it. */
+  renderSvg(svg: string): Promise<{ data: Buffer; width: number; height: number }>
+}
+
+/** Options the chat loop passes with each call. */
+export interface ToolRunOptions {
+  /** Whether the model will be shown images from this call's result. */
+  imagesShownToModel: boolean
 }
 
 export interface ToolEntry {

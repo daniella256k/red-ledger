@@ -126,6 +126,8 @@ export interface IpcContract {
 
   // Drawings (draw_svg): save one to a file the user picks
   'drawing:save':               { params: [name: string, format: DrawingFormat, data: string | Uint8Array]; result: DrawingSaveResult }
+  'drawing:saveImage':          { params: [blobId: string, name: string];              result: DrawingSaveResult }
+  'drawing:copyImage':          { params: [blobId: string];                            result: void }
 }
 
 // ─── Derived helper types ───────────────────────────────────────────────────
