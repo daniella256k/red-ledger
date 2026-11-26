@@ -6,6 +6,8 @@ import { drawingFileName } from '../../src/lib/svgDrawing'
 import { BLOB_ID_PATTERN } from '../../src/lib/attachments'
 import { imageExtension } from '../../src/lib/toolImages'
 import { getConversationService } from './db'
+import { getImageGenerationService } from '../services/ImageGenerationService'
+import { isImageGenerationProvider } from '../../src/lib/toolImages'
 
 /** Largest drawing file the page may ask to save. */
 const MAX_DRAWING_BYTES = 64 * 1024 * 1024
@@ -17,6 +19,11 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
  * in a save dialog, so the page never names a path itself.
  */
 export function registerDrawingHandlers(): void {
+  handleIpc('images:listModels', (_event, provider) => {
+    if (!isImageGenerationProvider(provider)) throw new Error('provider must be "openrouter" or "openai"')
+    return getImageGenerationService().listModels(provider)
+  })
+
   // Copied here: the page can't read the bytes of an rl-blob: image back off a canvas.
   handleIpc('drawing:copyImage', async (_event, blobIdRaw) => {
     const blobId = assertString(blobIdRaw, 'blobId')

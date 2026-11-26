@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ImageGenerationProvider, Settings } from '../../src/types'
+import type { ImageGenerationProvider, ImageModelInfo, Settings } from '../../src/types'
 import { IMAGE_GENERATION_PROVIDER_LABELS, imageGenerationProblem, sniffImageMimeType, type AspectRatio } from '../../src/lib/toolImages'
 
 /**
@@ -149,8 +149,71 @@ function toGenerationError(err: unknown, provider: ImageGenerationProvider): Ima
   })
 }
 
+/** OpenAI's image models among its /models listing. */
+const OPENAI_IMAGE_MODEL = /(^|[-/])(gpt-image|chatgpt-image|dall-e)/i
+/** OpenRouter's routers, which list image output but aren't image models. */
+const OPENROUTER_ROUTER = /^openrouter\//
+
+/**
+ * Image models from a listing: OpenRouter's /images/models (every entry), or
+ * a general /models listing (entries whose output includes images). Sorted
+ * by id, each once.
+ */
+export function readImageModels(body: unknown, requireImageOutput: boolean): ImageModelInfo[] {
+  const entries = (body as { data?: unknown })?.data
+  if (!Array.isArray(entries)) return []
+  const models = new Map<string, ImageModelInfo>()
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue
+    const record = entry as Record<string, unknown>
+    const id = typeof record.id === 'string' ? record.id.trim() : ''
+    if (!id || OPENROUTER_ROUTER.test(id) || models.has(id)) continue
+    const outputs = (record.architecture as { output_modalities?: unknown } | undefined)?.output_modalities
+    if (requireImageOutput && !(Array.isArray(outputs) && outputs.includes('image'))) continue
+    const references = (record.supported_parameters as Record<string, unknown> | undefined)?.input_references
+    const maxReferences = references && typeof references === 'object'
+      ? (references as { max?: unknown }).max
+      : undefined
+    models.set(id, {
+      id,
+      ...(typeof record.name === 'string' && record.name.trim() ? { name: record.name.trim() } : {}),
+      ...(typeof maxReferences === 'number' ? { editsImages: maxReferences > 0 } : {})
+    })
+  }
+  return [...models.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
 export class ImageGenerationService {
   constructor(private getSettings: () => Settings) {}
+
+  /**
+   * The image models a provider offers. OpenRouter: its Images API listing,
+   * or the model listing filtered to image output if that fails. OpenAI: its
+   * model listing, kept to GPT Image and DALL-E models.
+   */
+  async listModels(provider: ImageGenerationProvider): Promise<ImageModelInfo[]> {
+    const config = this.getSettings().providers[provider]
+    const baseUrl = config.baseUrl.replace(/\/+$/, '')
+    const apiKey = config.apiKey.trim()
+    const get = (path: string) => axios.get(`${baseUrl}${path}`, {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      timeout: 15_000
+    })
+    try {
+      if (provider === 'openai') {
+        return readImageModels((await get('/models')).data, false).filter((model) => OPENAI_IMAGE_MODEL.test(model.id))
+      }
+      try {
+        const listed = readImageModels((await get('/images/models')).data, false)
+        if (listed.length > 0) return listed
+      } catch {
+        // Older gateways have no Images API: fall back to the model listing.
+      }
+      return readImageModels((await get('/models?output_modalities=image')).data, true)
+    } catch (err) {
+      throw new Error(`Could not list ${IMAGE_GENERATION_PROVIDER_LABELS[provider]} image models: ${apiErrorText(err)}`, { cause: err })
+    }
+  }
 
   /** Why the tool can't run with the current settings; null when it can. */
   unavailableReason(settings: Settings = this.getSettings()): string | null {

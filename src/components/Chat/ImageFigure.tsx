@@ -4,7 +4,7 @@ import type { GeneratedImage } from '@/lib/toolImages'
 import { ATTACHMENT_URL_SCHEME } from '@/lib/attachments'
 import { formatError } from '@/lib/errors'
 import { notify } from '@/lib/notify'
-import { ToolCallRow } from './ToolCallRow'
+import { ToolCallDetails, ToolCallRow } from './ToolCallRow'
 import { SvgViewer } from './SvgViewer'
 
 /** Tallest a picture is shown in the chat, in pixels. */
@@ -31,6 +31,7 @@ export function ImageFigure({ image, toolCall }: ImageFigureProps) {
   const [done, setDone] = useState<Action | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
   const [isEnlarged, setIsEnlarged] = useState(false)
+  const [showDetails, setShowDetails] = useState(false)
   const closeViewer = useCallback(() => setIsEnlarged(false), [])
 
   const run = useCallback(async (action: Action, work: () => Promise<boolean>) => {
@@ -121,7 +122,16 @@ export function ImageFigure({ image, toolCall }: ImageFigureProps) {
             {done === id ? doneLabel : label}
           </button>
         ))}
+        <button
+          type="button"
+          className="svg-figure-action"
+          aria-expanded={showDetails}
+          onClick={() => setShowDetails((open) => !open)}
+        >
+          {showDetails ? 'Hide details' : 'Details'}
+        </button>
       </figcaption>
+      {showDetails && <ToolCallDetails toolCall={toolCall} initialTab="arguments" />}
     </figure>
   )
 }

@@ -14,7 +14,7 @@ import type {
   StorageOverview, ChatStorageInfo, StoredImageInfo, RemoveImageResult, CompactResult,
   SelectBranchOptions, FileUndoResult,
   TurnStartRequest, CompactStartResult, LiveTurn,
-  DrawingFormat, DrawingSaveResult
+  DrawingFormat, DrawingSaveResult, ImageGenerationProvider, ImageModelInfo
 } from '../../src/types'
 
 export type ChatExportFormat = 'markdown' | 'xml'
@@ -95,6 +95,7 @@ export interface IpcContract {
 
   // LLM
   'llm:listModels':             { params: [provider: string];                          result: string[] }
+  'images:listModels':          { params: [provider: ImageGenerationProvider];         result: ImageModelInfo[] }
 
   // Turns (run in the main process; followed through turn:event)
   'turn:start':                 { params: [request: TurnStartRequest];                 result: Message[] }

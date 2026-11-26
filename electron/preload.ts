@@ -268,6 +268,9 @@ const api: RedLedgerAPI = {
   saveDrawing: (name, format, data) =>
     ipcRenderer.invoke('drawing:save', name, format, data),
 
+  listImageModels: (provider) =>
+    ipcRenderer.invoke('images:listModels', provider),
+
   saveStoredImage: (blobId, name) =>
     ipcRenderer.invoke('drawing:saveImage', blobId, name),
 

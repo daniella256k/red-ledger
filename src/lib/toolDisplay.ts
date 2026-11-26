@@ -2,6 +2,7 @@ import type { FetchUrlResult, SearchRecency, SearchResponse, ToolCall } from '..
 import { displayDomain, formatFetchUrlResult, formatSearchResponse } from './toolResultText'
 import { formatCustomToolResult, isCustomToolResult } from './customTools'
 import { parseMcpToolName } from './mcpConfig'
+import { IMAGE_RESULT_TOOLS, resultWithoutImage } from './toolImages'
 
 /**
  * What the chat shows for a tool call: a one-line description, a short
@@ -266,6 +267,8 @@ export function modelTextFor(toolCall: ToolCall): string {
       if (toolCall.name === 'fetch_url') return formatFetchUrlResult(result)
       if (SEARCH_TOOLS.has(toolCall.name)) return formatSearchResponse(result)
       if (isCustomToolCall(toolCall)) return formatCustomToolResult(result)
+      // The stored image's id stays out of what the model reads (it sees the image).
+      if (IMAGE_RESULT_TOOLS.has(toolCall.name)) return JSON.stringify(resultWithoutImage(result)) ?? 'null'
     } catch {
       // Unexpected shape: the main process falls back to JSON too.
     }

@@ -38,6 +38,15 @@ export interface ModelOptions {
 /** Where the generate_image tool makes its images: the provider's API key from Providers is used. */
 export type ImageGenerationProvider = 'openrouter' | 'openai'
 
+/** An image model a provider lists. */
+export interface ImageModelInfo {
+  id: string
+  /** Display name, when the provider gives one (e.g. "Google: Nano Banana 2.1"). */
+  name?: string
+  /** Whether it takes source images to edit; undefined when the provider doesn't say. */
+  editsImages?: boolean
+}
+
 export interface ImageGenerationSettings {
   /** Offers the generate_image tool to the chat model. */
   enabled: boolean
@@ -708,6 +717,8 @@ export interface RedLedgerAPI {
   onTurnEvent(handler: (event: TurnEvent) => void): () => void
 
   listModels(provider: string): Promise<string[]>
+  /** Image models the provider offers, for the generate_image model picker. */
+  listImageModels(provider: ImageGenerationProvider): Promise<ImageModelInfo[]>
 
   // File history
   /** Replies in a chat whose workspace file changes can be undone. */

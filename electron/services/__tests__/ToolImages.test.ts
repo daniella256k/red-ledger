@@ -11,7 +11,8 @@ import {
   decodeImagePayload,
   imageFromChatResponse,
   imageFromImagesResponse,
-  openAiImageSize
+  openAiImageSize,
+  readImageModels
 } from '../ImageGenerationService'
 import { BaseLLMProvider, type LLMMessage, type ModelInfo, type ProviderSendOptions } from '../../lib/providers/base'
 import { OpenAIProvider } from '../../lib/providers/openai'
@@ -21,6 +22,8 @@ import '../../lib/tools/executor'
 import {
   GENERATE_IMAGE_TOOL,
   TOOL_IMAGES_NOTE,
+  groupImageModels,
+  imageModelLabel,
   imageGenerationProblem,
   imageIdFor,
   normalizeImageId,
@@ -464,5 +467,66 @@ describe('chat export with tool images', () => {
     const { service, chat, blobId } = chatWithGeneratedImage()
     service.removeStoredImage(blobId)
     expect(new ChatTransferService(service).exportConversation(chat.id, 'xml')).not.toContain('<toolImages>')
+  })
+})
+
+describe('image model discovery', () => {
+  const imagesListing = {
+    data: [
+      { id: 'openai/gpt-image-2', name: 'OpenAI: GPT Image 2', architecture: { output_modalities: ['image'] }, supported_parameters: { input_references: { type: 'range', min: 0, max: 16 } } },
+      { id: 'google/gemini-nano-banana-2.1', name: 'Google: Nano Banana 2.1', architecture: { output_modalities: ['image', 'text'] }, supported_parameters: { input_references: { type: 'range', min: 0, max: 14 } } },
+      { id: 'black-forest-labs/flux-3-image', name: 'Black Forest Labs: FLUX.3', supported_parameters: { input_references: { type: 'range', min: 0, max: 0 } } },
+      { id: 'google/gemini-nano-banana-2.1', name: 'duplicate' }
+    ]
+  }
+
+  it('reads image models with names and whether they edit', () => {
+    expect(readImageModels(imagesListing, false)).toEqual([
+      { id: 'black-forest-labs/flux-3-image', name: 'Black Forest Labs: FLUX.3', editsImages: false },
+      { id: 'google/gemini-nano-banana-2.1', name: 'Google: Nano Banana 2.1', editsImages: true },
+      { id: 'openai/gpt-image-2', name: 'OpenAI: GPT Image 2', editsImages: true }
+    ])
+  })
+
+  it('keeps only image output from a general listing, without the routers', () => {
+    const listing = {
+      data: [
+        { id: 'openrouter/auto', architecture: { output_modalities: ['text', 'image'] } },
+        { id: 'deepseek/flash', architecture: { output_modalities: ['text'] } },
+        { id: 'google/gemini-2.5-flash-image', architecture: { output_modalities: ['image', 'text'] } }
+      ]
+    }
+    expect(readImageModels(listing, true).map((m) => m.id)).toEqual(['google/gemini-2.5-flash-image'])
+  })
+
+  it('labels and groups models for the picker', () => {
+    const groups = groupImageModels(readImageModels(imagesListing, false))
+    expect(groups.map((g) => g.vendor)).toEqual(['black-forest-labs', 'google', 'openai'])
+    expect(groups.map((g) => g.models.map(imageModelLabel))).toEqual([['FLUX.3 (no edits)'], ['Nano Banana 2.1'], ['GPT Image 2']])
+    expect(imageModelLabel({ id: 'gpt-image-2' })).toBe('gpt-image-2')
+  })
+
+  it('lists OpenRouter models from the Images API, falling back to the model listing', async () => {
+    const get = vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: imagesListing })
+    const service = new ImageGenerationService(() => imageSettings('openrouter', 'x'))
+    expect(await service.listModels('openrouter')).toHaveLength(3)
+    expect(get.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/images/models')
+
+    get.mockRejectedValueOnce(axiosError(404, 'no such route'))
+      .mockResolvedValueOnce({ data: { data: [{ id: 'google/gemini-2.5-flash-image', architecture: { output_modalities: ['image'] } }] } })
+    expect((await service.listModels('openrouter')).map((m) => m.id)).toEqual(['google/gemini-2.5-flash-image'])
+    expect(get.mock.calls[2][0]).toBe('https://openrouter.ai/api/v1/models?output_modalities=image')
+  })
+
+  it('lists only OpenAI\'s image models', async () => {
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: { data: [{ id: 'gpt-5' }, { id: 'gpt-image-2' }, { id: 'dall-e-3' }, { id: 'chatgpt-image-latest' }, { id: 'text-embedding-3' }] } })
+    const service = new ImageGenerationService(() => imageSettings('openai', 'gpt-image-2'))
+    expect((await service.listModels('openai')).map((m) => m.id)).toEqual(['chatgpt-image-latest', 'dall-e-3', 'gpt-image-2'])
+  })
+
+  it('says which provider failed to list', async () => {
+    vi.spyOn(axios, 'get').mockRejectedValue(axiosError(401, 'bad key'))
+    const service = new ImageGenerationService(() => imageSettings('openai', 'gpt-image-2'))
+    await expect(service.listModels('openai')).rejects.toThrow('Could not list OpenAI image models: bad key')
   })
 })

@@ -79,7 +79,12 @@ function FetchResultView({ result }: { result: unknown }) {
   )
 }
 
-function ToolCallDetails({ toolCall }: { toolCall: ToolCall }) {
+/**
+ * A call's result, arguments and what the model was sent, in tabs, with its
+ * stats. `initialTab` picks the first tab shown when the call has it (a
+ * figure opens on its arguments: the prompt and settings it was made with).
+ */
+export function ToolCallDetails({ toolCall, initialTab }: { toolCall: ToolCall; initialTab?: DetailTab }) {
   const finished = toolCall.result !== undefined
   const error = toolError(toolCall)
   const readable = finished && !error && READABLE_TOOLS.has(toolCall.name)
@@ -87,7 +92,7 @@ function ToolCallDetails({ toolCall }: { toolCall: ToolCall }) {
   const tabs: DetailTab[] = !finished
     ? ['arguments']
     : readable || apiResult ? ['result', 'arguments', 'model', 'raw'] : ['result', 'arguments', 'model']
-  const [tab, setTab] = useState<DetailTab>(tabs[0])
+  const [tab, setTab] = useState<DetailTab>(initialTab && tabs.includes(initialTab) ? initialTab : tabs[0])
   const [copied, setCopied] = useState(false)
 
   const textFor = useCallback((which: DetailTab): string => {

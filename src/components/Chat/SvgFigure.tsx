@@ -4,7 +4,7 @@ import type { SvgDrawing } from '@/lib/svgDrawing'
 import { prepareSvg, renderSvgToPng } from '@/lib/svgRender'
 import { formatError } from '@/lib/errors'
 import { notify } from '@/lib/notify'
-import { ToolCallRow } from './ToolCallRow'
+import { ToolCallDetails, ToolCallRow } from './ToolCallRow'
 import { SvgViewer } from './SvgViewer'
 
 /** Tallest a drawing is shown in the chat, in pixels. */
@@ -30,6 +30,7 @@ export function SvgFigure({ drawing, toolCall }: SvgFigureProps) {
   const [done, setDone] = useState<Action | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
   const [isEnlarged, setIsEnlarged] = useState(false)
+  const [showDetails, setShowDetails] = useState(false)
   const closeViewer = useCallback(() => setIsEnlarged(false), [])
 
   const run = useCallback(async (action: Action, work: () => Promise<boolean>) => {
@@ -133,7 +134,16 @@ export function SvgFigure({ drawing, toolCall }: SvgFigureProps) {
             {done === id ? doneLabel : label}
           </button>
         ))}
+        <button
+          type="button"
+          className="svg-figure-action"
+          aria-expanded={showDetails}
+          onClick={() => setShowDetails((open) => !open)}
+        >
+          {showDetails ? 'Hide details' : 'Details'}
+        </button>
       </figcaption>
+      {showDetails && <ToolCallDetails toolCall={toolCall} initialTab="arguments" />}
     </figure>
   )
 }

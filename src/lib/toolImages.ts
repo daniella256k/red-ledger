@@ -1,4 +1,4 @@
-import type { ImageGenerationProvider, Settings, ToolCall } from '../types'
+import type { ImageGenerationProvider, ImageModelInfo, Settings, ToolCall } from '../types'
 import { BLOB_ID_PATTERN } from './attachments'
 import { DRAW_SVG_TOOL, drawingTitle } from './svgDrawing'
 
@@ -36,6 +36,30 @@ export const SUGGESTED_IMAGE_MODELS: Record<ImageGenerationProvider, string[]> =
     'openai/gpt-5-image-mini'
   ],
   openai: ['gpt-image-2', 'gpt-image-1.5', 'gpt-image-1-mini']
+}
+
+/**
+ * A listed image model as the picker shows it: the provider's own name for
+ * it (without the "Vendor: " prefix the group already says), else the id
+ * after the vendor, marked when it takes no source images.
+ */
+export function imageModelLabel(model: ImageModelInfo): string {
+  const slash = model.id.indexOf('/')
+  const base = model.name?.replace(/^[^:]+:\s*/, '') || (slash >= 0 ? model.id.slice(slash + 1) : model.id)
+  return model.editsImages === false ? `${base} (no edits)` : base
+}
+
+/** Listed image models grouped by vendor (the id before "/"), vendors and models in order. */
+export function groupImageModels(models: ImageModelInfo[]): Array<{ vendor: string; models: ImageModelInfo[] }> {
+  const groups = new Map<string, ImageModelInfo[]>()
+  for (const model of models) {
+    const slash = model.id.indexOf('/')
+    const vendor = slash > 0 ? model.id.slice(0, slash) : 'Models'
+    groups.set(vendor, [...(groups.get(vendor) ?? []), model])
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([vendor, list]) => ({ vendor, models: [...list].sort((a, b) => imageModelLabel(a).localeCompare(imageModelLabel(b))) }))
 }
 
 /** Why generate_image can't run with these settings; null when it can. */

@@ -140,3 +140,18 @@ describe('details', () => {
     expect(shortUrl('not a url')).toBe('not a url')
   })
 })
+
+describe('image tool calls', () => {
+  it('shows what the model was sent: the result without the stored image id', () => {
+    const blobId = 'c'.repeat(64)
+    const toolCall: ToolCall = {
+      id: 'g1',
+      name: 'generate_image',
+      arguments: { prompt: 'a flag', title: 'Flag', aspect_ratio: '3:2' },
+      result: { success: true, image_id: 'cccccccccccc', title: 'Flag', image: { blobId, mimeType: 'image/png' } }
+    }
+    expect(modelTextFor(toolCall)).toBe('{"success":true,"image_id":"cccccccccccc","title":"Flag"}')
+    expect(describeToolCall(toolCall).subject).toBe('Flag')
+    expect(summarizeToolResult(toolCall)).toBe('generated')
+  })
+})
