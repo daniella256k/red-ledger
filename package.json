@@ -106,6 +106,7 @@
       ]
     },
     "mac": {
+      "icon": "build/icon-mac.icns",
       "files": [
         "out/**/*",
         "build/icon.png",

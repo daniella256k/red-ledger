@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { formatError } from '@/lib/errors'
 import { DEFAULT_CHAT_TITLE } from '@/lib/chatTitle'
 import { APP_NAME } from '@/lib/appInfo'
+import { RedLedgerLogo } from '@/components/ui/RedLedgerLogo'
 import { useConversationStore, useUIStore } from '@/store'
 import { useStreaming } from '@/hooks/useStreaming'
 import { MessageList } from './MessageList'
@@ -156,7 +157,7 @@ export function ChatPanel() {
           {/* Empty State */}
           <div className="flex-1 flex items-center justify-center">
             <div className="text-center space-y-4">
-              <div className="text-6xl text-rca-red/15 leading-none">&#128213;</div>
+              <RedLedgerLogo className="h-16 w-auto mx-auto" />
               <div>
                 <h3 className="text-base font-semibold text-soft-charcoal">
                   {APP_NAME}
