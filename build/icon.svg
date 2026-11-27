@@ -1,80 +1,13 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<svg
-   width="554"
-   height="614"
-   viewBox="0 0 554 614"
-   fill="none"
-   aria-labelledby="title desc"
-   version="1.1"
-   id="svg18"
-   sodipodi:docname="Red Ledger refined logo.svg"
-   inkscape:version="1.1.2 (0a00cf5339, 2022-02-04, custom)"
-   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
-   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg"
-   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-   xmlns:cc="http://creativecommons.org/ns#"
-   xmlns:dc="http://purl.org/dc/elements/1.1/">
-  <defs
-     id="defs22" />
-  <sodipodi:namedview
-     id="namedview20"
-     pagecolor="#ffffff"
-     bordercolor="#666666"
-     borderopacity="1.0"
-     inkscape:pageshadow="2"
-     inkscape:pageopacity="0.0"
-     inkscape:pagecheckerboard="0"
-     showgrid="false"
-     inkscape:zoom="1.7050781"
-     inkscape:cx="25.512028"
-     inkscape:cy="346.0252"
-     inkscape:window-width="2498"
-     inkscape:window-height="1417"
-     inkscape:window-x="-8"
-     inkscape:window-y="-8"
-     inkscape:window-maximized="1"
-     inkscape:current-layer="svg18" />
-  <title
-     id="title2">Red Ledger logo</title>
-  <desc
-     id="desc">Abstract modular Red Ledger mark in vermilion, coral, and near-black on a transparent background.</desc>
-  <g
-     id="red-ledger-mark"
-     transform="translate(-235,-205)">
-    <path
-       fill="#ef634a"
-       d="m 331,325 h 32 V 651 H 235 V 421 c 0,-53 43,-96 96,-96 z"
-       id="path5" />
-    <path
-       fill="#ef634a"
-       d="m 633,205 c 86.5,0 156,69.5 156,156 v 34 c 0,30 -10,49 -29,68 L 657,580 V 232 c 0,-15 -11,-26 -24,-27 z"
-       id="path7" />
-    <path
-       fill="#d94228"
-       d="m 405,205 h 227 c 14,0 25,11 25,25 v 95 H 363 v -78 c 0,-23 18,-42 42,-42 z"
-       id="path9" />
-    <path
-       fill="#d94228"
-       d="m 235,694 h 128 v 125 h -86 c -23,0 -42,-19 -42,-42 z"
-       id="path11" />
-    <path
-       fill="#d94228"
-       d="m 497,489 h 116 v 48 c 0,63 44,114 107,114 h 22 c 26,0 47,21 47,47 V 819 H 634 c -19,0 -33,-9 -46,-25 L 484,666 c -7,-9 -15,-15 -28,-15 h -53 v -68 c 0,-52 42,-94 94,-94 z"
-       id="path13" />
-    <path
-       fill="#251b19"
-       d="m 393,693 h 60 c 6,0 11,3 15,8 l 47,60 c 3,4 5,9 5,14 v 44 H 393 Z"
-       id="path15" />
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="554" height="614" viewBox="0 0 554 614" fill="none" aria-labelledby="title desc">
+  <title id="title">Red Ledger logo</title>
+  <desc id="desc">Abstract modular Red Ledger mark in coral, vermilion, and deep oxblood on a transparent background.</desc>
+  <g id="red-ledger-mark" transform="translate(-235,-205)">
+    <path fill="#ef634a" d="m 331,325 h 32 V 651 H 235 V 421 c 0,-53 43,-96 96,-96 z"/>
+    <path fill="#ef634a" d="m 633,205 c 86.5,0 156,69.5 156,156 v 34 c 0,30 -10,49 -29,68 L 657,580 V 232 c 0,-15 -11,-26 -24,-27 z"/>
+    <path fill="#d94228" d="m 405,205 h 227 c 14,0 25,11 25,25 v 95 H 363 v -78 c 0,-23 18,-42 42,-42 z"/>
+    <path fill="#d94228" d="m 235,694 h 128 v 125 h -86 c -23,0 -42,-19 -42,-42 z"/>
+    <path fill="#d94228" d="m 497,489 h 116 v 48 c 0,63 44,114 107,114 h 22 c 26,0 47,21 47,47 V 819 H 634 c -19,0 -33,-9 -46,-25 L 484,666 c -7,-9 -15,-15 -28,-15 h -53 v -68 c 0,-52 42,-94 94,-94 z"/>
+    <path fill="#7f1608" d="m 403,693 h 50 c 6,0 11,3 15,8 l 47,60 c 3,4 5,9 5,14 v 44 H 403 Z"/>
   </g>
-  <metadata
-     id="metadata24">
-    <rdf:RDF>
-      <cc:Work
-         rdf:about="">
-        <dc:title>Red Ledger logo</dc:title>
-      </cc:Work>
-    </rdf:RDF>
-  </metadata>
 </svg>
