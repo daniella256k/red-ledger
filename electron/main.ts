@@ -615,6 +615,11 @@ app.whenReady().then(() => {
   if (!gotLock) return
   useBackgroundRunners({
     search: () => channelFromWorker(new Worker(taskWorkerPath, { name: 'red-ledger-search' })),
+    // A calculation that grows too big stops its own thread, not the app.
+    math: () => channelFromWorker(new Worker(taskWorkerPath, {
+      name: 'red-ledger-math',
+      resourceLimits: { maxOldGenerationSizeMb: 256 }
+    })),
     documents: documentProcessChannel
   })
   try {

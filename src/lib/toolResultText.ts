@@ -1,7 +1,7 @@
 import type { FetchUrlResult, SearchRecency, SearchResponse, SearchResult } from '../types'
 
 /**
- * The text the model reads for a fetch_url or search result. Shared by the
+ * The text the model reads for a fetch_url, search or calculate result. Shared by the
  * main process (which sends it) and the chat's tool calls (which show it as
  * "Sent to model"), so the two never drift apart. Pure: no Node or DOM APIs.
  */
@@ -121,4 +121,22 @@ export function formatSearchResponse(result: unknown): string {
   ]
   if (response.note) parts.push(`Note: ${response.note}`)
   return parts.join('\n\n')
+}
+
+/** What the calculate tool returns (see electron/services/calculator.ts). */
+export interface CalculateToolResult {
+  expression: string
+  result: string
+  type: string
+  results?: string[]
+}
+
+/** A calculate result: the value, every shown value when there are several, and its type. */
+export function formatCalculateResult(result: unknown): string {
+  const { result: value, type, results } = result as CalculateToolResult
+  if (typeof value !== 'string') throw new Error('Not a calculate result')
+  const lines = results && results.length > 1
+    ? `${results.map((entry, index) => `[${index + 1}] ${entry}`).join('\n')}\nresult: ${value}`
+    : value
+  return `${lines}\n(type: ${type})`
 }

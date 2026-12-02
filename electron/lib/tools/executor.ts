@@ -17,6 +17,7 @@ import './wikiSearch'
 import './fetchUrl'
 import './drawSvg'
 import './generateImage'
+import './calculate'
 
 /**
  * Execute a tool call from the LLM and return the same ToolCall with

@@ -1,5 +1,5 @@
 import type { FetchUrlResult, SearchRecency, SearchResponse, ToolCall } from '../types'
-import { displayDomain, formatFetchUrlResult, formatSearchResponse } from './toolResultText'
+import { displayDomain, formatCalculateResult, formatFetchUrlResult, formatSearchResponse } from './toolResultText'
 import { formatCustomToolResult, isCustomToolResult } from './customTools'
 import { parseMcpToolName } from './mcpConfig'
 import { IMAGE_RESULT_TOOLS, resultWithoutImage } from './toolImages'
@@ -44,7 +44,10 @@ const ERROR_LABELS: Record<string, string> = {
   NO_SEARCH_KEY: 'no search key',
   BLOCKED_HOST: 'blocked',
   UNSUPPORTED_TYPE: 'unsupported type',
-  NOT_FOUND: 'not found'
+  NOT_FOUND: 'not found',
+  MATH_ERROR: 'math error',
+  RESULT_TOO_LARGE: 'too large',
+  TOO_LARGE: 'too large'
 }
 
 export function toolError(toolCall: ToolCall): ToolErrorResult | null {
@@ -91,6 +94,10 @@ export function shortUrl(raw: string, maxChars = 60): string {
 
 function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function clip(text: string, maxChars: number): string {
+  return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text
 }
 
 function num(value: unknown): number | undefined {
@@ -160,6 +167,8 @@ export function describeToolCall(toolCall: ToolCall): { subject: string; filters
       return { subject: str(args.title) ?? 'drawing' }
     case 'generate_image':
       return { subject: str(args.title) ?? str(args.prompt) ?? 'image' }
+    case 'calculate':
+      return { subject: clip((str(args.expression) ?? '').replace(/\s+/g, ' '), 80) }
     default:
       return { subject: argumentsPreview(args) }
   }
@@ -231,6 +240,8 @@ export function summarizeToolResult(toolCall: ToolCall): string {
       return 'drawn'
     case 'generate_image':
       return 'generated'
+    case 'calculate':
+      return typeof result.result === 'string' ? `= ${clip(result.result.replace(/\s+/g, ' '), 40)}` : 'done'
     default:
       return 'done'
   }
@@ -266,6 +277,7 @@ export function modelTextFor(toolCall: ToolCall): string {
     try {
       if (toolCall.name === 'fetch_url') return formatFetchUrlResult(result)
       if (SEARCH_TOOLS.has(toolCall.name)) return formatSearchResponse(result)
+      if (toolCall.name === 'calculate') return formatCalculateResult(result)
       if (isCustomToolCall(toolCall)) return formatCustomToolResult(result)
       // The stored image's id stays out of what the model reads (it sees the image).
       if (IMAGE_RESULT_TOOLS.has(toolCall.name)) return JSON.stringify(resultWithoutImage(result)) ?? 'null'

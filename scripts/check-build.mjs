@@ -147,6 +147,8 @@ async function checkWorker() {
   const checks = [
     ['thread', 'grep', { workspaceRoot: dir, options: { pattern: 'needle' } },
       (r) => Array.isArray(r) && r.length === 1 && r[0].path === 'notes.md' && r[0].line === 2],
+    ['thread', 'calculate', { expression: '5 km/h to m/s', options: {} },
+      (r) => r?.result === '1.3888888888889 m / s' && r.type === 'Unit'],
     ['process', 'sliceTextFile', { filePath: join(dir, 'lines.txt'), options: { offset: 49 } },
       (r) => r?.content === '49 | line 49\n50 | line 50' && r.total_lines === 50],
     ['process', 'extractDocument', { filePath: join(dir, 'report.pdf') },

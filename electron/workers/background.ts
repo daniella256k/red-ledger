@@ -21,6 +21,9 @@ import { AttachmentError } from '../services/AttachmentService'
  *   separate process. pdf.js crashes the whole app when a worker thread it
  *   ran in is stopped; stopping a process is always safe, and a parser that
  *   crashes on a bad file only takes its own process down.
+ * - math: the calculate tool, in a worker thread of its own with a short
+ *   time limit and a memory cap, so a runaway calculation never restarts a
+ *   search.
  *
  * A task that runs past its time limit stops its lane's runner, which also
  * ends work a timeout inside the task could not, like a walk over a huge
@@ -30,7 +33,7 @@ import { AttachmentError } from '../services/AttachmentService'
  * since there is no telling which task brought it down.
  */
 
-export type Lane = 'search' | 'documents'
+export type Lane = 'search' | 'documents' | 'math'
 
 /** A started task runner (thread or process): where tasks are sent and results come back. */
 export interface TaskChannel {
@@ -48,7 +51,8 @@ const LANE_BY_TASK: Record<BackgroundTaskName, Lane> = {
   grep: 'search',
   extractDocument: 'documents',
   parseAttachments: 'documents',
-  sliceTextFile: 'documents'
+  sliceTextFile: 'documents',
+  calculate: 'math'
 }
 
 /** Longest a task may run before its runner is stopped. */
@@ -56,7 +60,8 @@ const TASK_TIME_LIMIT_MS: Record<BackgroundTaskName, number> = {
   grep: 60_000,
   extractDocument: 180_000,
   parseAttachments: 180_000,
-  sliceTextFile: 180_000
+  sliceTextFile: 180_000,
+  calculate: 10_000
 }
 
 interface Pending {

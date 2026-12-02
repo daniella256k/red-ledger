@@ -2,13 +2,14 @@ import { grepWorkspace, type GrepMatch, type GrepOptions } from '../services/gre
 import { extractDocumentText } from '../services/DocumentTextService'
 import { parseAttachmentPaths } from '../services/AttachmentService'
 import { sliceTextFile, type FileSlice, type SliceOptions } from '../lib/tools/fileSlice'
+import { calculate, type CalculateOptions, type CalculateResult } from '../services/calculator'
 import type { AttachmentParseResult } from '../../src/types'
 
 /**
  * Work too heavy for the main process, where it would hold up every other
  * chat, the window's requests and IPC: searching a workspace, pulling the
- * text out of PDFs, Word files and spreadsheets, and paging through very
- * large text files. Each takes and returns plain data, so it can run in a
+ * text out of PDFs, Word files and spreadsheets, paging through very large
+ * text files, and the calculate tool's math (which may never end).Each takes and returns plain data, so it can run in a
  * worker thread (taskWorker.ts) or, when there is none (tests), inline.
  */
 export const backgroundTasks = {
@@ -22,7 +23,10 @@ export const backgroundTasks = {
     parseAttachmentPaths(payload.filePaths),
 
   sliceTextFile: (payload: { filePath: string; options: SliceOptions }): Promise<FileSlice> =>
-    sliceTextFile(payload.filePath, payload.options)
+    sliceTextFile(payload.filePath, payload.options),
+
+  calculate: (payload: { expression: string; options: CalculateOptions }): CalculateResult =>
+    calculate(payload.expression, payload.options)
 }
 
 export type BackgroundTasks = typeof backgroundTasks

@@ -155,3 +155,30 @@ describe('image tool calls', () => {
     expect(summarizeToolResult(toolCall)).toBe('generated')
   })
 })
+
+describe('calculate calls', () => {
+  const calc: ToolCall = {
+    id: 'call_calc',
+    name: 'calculate',
+    arguments: { expression: 'a = 3\n b = a * 2' },
+    result: { expression: 'a = 3\n b = a * 2', result: '6', type: 'number', results: ['3', '6'] }
+  }
+
+  it('shows the expression on one line and the result', () => {
+    expect(describeToolCall(calc)).toEqual({ subject: 'a = 3 b = a * 2' })
+    expect(summarizeToolResult(calc)).toBe('= 6')
+  })
+
+  it('cuts a long result', () => {
+    const long = { ...calc, result: { expression: 'x', result: '1'.repeat(100), type: 'number' } }
+    expect(summarizeToolResult(long)).toBe(`= ${'1'.repeat(37)}...`)
+  })
+
+  it('labels math errors', () => {
+    expect(summarizeToolResult({ ...calc, result: { error: 'Undefined symbol x', code: 'MATH_ERROR' } })).toBe('math error')
+  })
+
+  it('shows what the model read', () => {
+    expect(modelTextFor(calc)).toBe('[1] 3\n[2] 6\nresult: 6\n(type: number)')
+  })
+})
