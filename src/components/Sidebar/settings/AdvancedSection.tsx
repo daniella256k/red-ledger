@@ -14,14 +14,6 @@ export function AdvancedSection({ settings, saveSettings }: SettingsSectionProps
 
       {settings.advancedSectionExpanded && (
         <>
-          <ToggleRow
-            label="Reasoning"
-            help="Allow reasoning effort."
-            helpLabel="Reasoning help"
-            checked={settings.reasoningEnabled}
-            onChange={(checked) => saveSettings({ ...settings, reasoningEnabled: checked })}
-          />
-
           {/* Temperature */}
           <div>
             <ToggleRow

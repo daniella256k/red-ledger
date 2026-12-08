@@ -185,7 +185,7 @@ export class OllamaProvider extends BaseLLMProvider {
   }
 
   private async _stream(options: ProviderSendOptions, controller: AbortController): Promise<void> {
-    const { messages, model, tools, temperature, maxTokens, reasoningEnabled, contextWindow, onChunk } = options
+    const { messages, model, tools, temperature, maxTokens, reasoningEffort, contextWindow, onChunk } = options
     const modelKey = `${this.baseUrl}|${model}`
 
     const body: Record<string, unknown> = {
@@ -202,8 +202,9 @@ export class OllamaProvider extends BaseLLMProvider {
       }
     }
 
-    if (typeof reasoningEnabled === 'boolean') {
-      body.think = reasoningEnabled
+    // Ollama's switch is on or off; any level above 'none' is on.
+    if (reasoningEffort) {
+      body.think = reasoningEffort !== 'none'
     }
 
     // Tools go out unless this model already turned them down this session.

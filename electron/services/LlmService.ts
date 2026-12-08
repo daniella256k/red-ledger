@@ -896,7 +896,7 @@ export class LlmService {
             tools,
             temperature: request.temperature,
             maxTokens: request.maxTokens ?? (settings.maxTokensEnabled ? settings.maxTokens : undefined),
-            reasoningEnabled: settings.reasoningEnabled,
+            reasoningEffort: settings.reasoningEffort,
             // Every round resends the chat so far; the provider can serve that prefix from its cache.
             cacheKey: request.conversationId,
             ...(windowSetting ? { contextWindow: windowSetting } : {}),
@@ -1210,7 +1210,7 @@ export class LlmService {
           tools: [],
           temperature: request.temperature,
           maxTokens: request.maxTokens ?? (settings.maxTokensEnabled ? settings.maxTokens : undefined),
-          reasoningEnabled: settings.reasoningEnabled,
+          reasoningEffort: settings.reasoningEffort,
           // The same history the chat's replies sent, so it can be read from the cache.
           cacheKey: request.conversationId,
           ...(windowSetting ? { contextWindow: windowSetting } : {}),

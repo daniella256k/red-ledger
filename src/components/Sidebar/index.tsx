@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { MessageSquare, FolderOpen, Settings } from 'lucide-react'
-import { useUIStore } from '@/store'
+import { useSettingsStore, useUIStore } from '@/store'
 import { ConversationList } from './ConversationList'
 import { WorkspaceTree } from './WorkspaceTree'
 import { SettingsPanel } from './SettingsPanel'
+import { useProviderModels } from './settings/useProviderModels'
 import { cn } from '@/lib/utils'
 
 const SIDEBAR_TAB_TEXT_BREAKPOINT = 260
@@ -18,6 +19,11 @@ const TABS = [
 
 export function Sidebar() {
   const sidebarTab = useUIStore((s) => s.sidebarTab)
+  // Runs while Settings is closed too, so the model picker under the message
+  // box has the provider's list to offer.
+  const settings = useSettingsStore((s) => s.settings)
+  const saveSettings = useSettingsStore((s) => s.saveSettings)
+  const providerModels = useProviderModels(settings, saveSettings)
   const setSidebarTab = useUIStore((s) => s.setSidebarTab)
   const sidebarRef = useRef<HTMLDivElement>(null)
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(null)
@@ -84,7 +90,7 @@ export function Sidebar() {
       <div className="flex-1 overflow-hidden bg-paper mx-2 mb-2 border-x border-b border-weathered rounded-b-lg">
         {sidebarTab === 'conversations' && <ConversationList compactNewChatButton={hideNewChatText} />}
         {sidebarTab === 'workspace' && <WorkspaceTree compactOpenFolderButton={hideOpenFolderText} />}
-        {sidebarTab === 'settings' && <SettingsPanel />}
+        {sidebarTab === 'settings' && <SettingsPanel providerModels={providerModels} />}
       </div>
     </div>
   )

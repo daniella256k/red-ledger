@@ -220,7 +220,8 @@ export class TurnService {
       model,
       temperature: llmRequest.temperature ?? null,
       maxTokens: llmRequest.maxTokens ?? null,
-      reasoningEnabled: settings.reasoningEnabled,
+      reasoningEnabled: settings.reasoningEffort !== 'none',
+      reasoningEffort: settings.reasoningEffort,
       searchToolsEnabled: settings.searchToolsEnabled,
       contextProfile: this.deps.getProfileName(conversation.profileId),
       // The meter keeps showing the previous reply's use until this one reports its own.

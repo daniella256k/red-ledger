@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { OpenAIProvider } from './openai'
 import { registerProvider } from './registry'
+import type { ReasoningEffort } from '../../../src/types'
 
 /**
  * OpenRouter provider — extends OpenAI with a different base URL.
@@ -34,13 +35,13 @@ export class OpenRouterProvider extends OpenAIProvider {
     }
   }
 
-  protected override buildReasoningControls(reasoningEnabled: boolean | undefined): Record<string, unknown> | undefined {
-    if (typeof reasoningEnabled !== 'boolean') return undefined
+  protected override buildReasoningControls(reasoningEffort: ReasoningEffort | undefined): Record<string, unknown> | undefined {
+    if (!reasoningEffort) return undefined
 
+    // Off is `enabled: false`, which every model takes (some reject effort
+    // "none"); a level a model lacks maps to the nearest one it has.
     return {
-      reasoning: {
-        enabled: reasoningEnabled
-      }
+      reasoning: reasoningEffort === 'none' ? { enabled: false } : { effort: reasoningEffort }
     }
   }
 

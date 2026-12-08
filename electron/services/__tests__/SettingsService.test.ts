@@ -10,7 +10,7 @@ describe('sanitizeSettings', () => {
   it('returns defaults for undefined input', () => {
     const result = sanitizeSettings(undefined)
     expect(result.activeProvider).toBe('openrouter')
-    expect(result.reasoningEnabled).toBe(true)
+    expect(result.reasoningEffort).toBe('medium')
     expect(result.temperatureEnabled).toBe(false)
     expect(result.temperature).toBe(1.0)
     expect(result.maxTokensEnabled).toBe(false)
@@ -29,7 +29,7 @@ describe('sanitizeSettings', () => {
   it('returns defaults for empty object', () => {
     const result = sanitizeSettings({})
     expect(result.activeProvider).toBe('openrouter')
-    expect(result.reasoningEnabled).toBe(true)
+    expect(result.reasoningEffort).toBe('medium')
     expect(result.temperatureEnabled).toBe(false)
     expect(result.maxTokensEnabled).toBe(false)
     expect(result.providers.openai.baseUrl).toBe('https://api.openai.com/v1')
@@ -48,13 +48,20 @@ describe('sanitizeSettings', () => {
     expect(sanitizeSettings({ temperatureEnabled: false } as any).temperatureEnabled).toBe(false)
   })
 
-  it('preserves valid reasoningEnabled value', () => {
-    expect(sanitizeSettings({ reasoningEnabled: true } as any).reasoningEnabled).toBe(true)
-    expect(sanitizeSettings({ reasoningEnabled: false } as any).reasoningEnabled).toBe(false)
+  it('preserves a valid reasoningEffort', () => {
+    expect(sanitizeSettings({ reasoningEffort: 'xhigh' } as any).reasoningEffort).toBe('xhigh')
+    expect(sanitizeSettings({ reasoningEffort: 'none' } as any).reasoningEffort).toBe('none')
   })
 
-  it('defaults reasoningEnabled for invalid input', () => {
-    expect(sanitizeSettings({ reasoningEnabled: 'yes' as any } as any).reasoningEnabled).toBe(true)
+  it('defaults reasoningEffort to medium for invalid input', () => {
+    expect(sanitizeSettings({ reasoningEffort: 'turbo' } as any).reasoningEffort).toBe('medium')
+  })
+
+  it('turns the old reasoning switch into an effort', () => {
+    expect(sanitizeSettings({ reasoningEnabled: false } as any).reasoningEffort).toBe('none')
+    expect(sanitizeSettings({ reasoningEnabled: true } as any).reasoningEffort).toBe('medium')
+    expect(sanitizeSettings({ reasoningEnabled: false, reasoningEffort: 'high' } as any).reasoningEffort).toBe('high')
+    expect(sanitizeSettings({ reasoningEnabled: false } as any)).not.toHaveProperty('reasoningEnabled')
   })
 
   it('defaults temperatureEnabled for invalid input', () => {

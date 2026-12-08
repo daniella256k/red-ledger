@@ -1,6 +1,6 @@
 import { useSettingsStore } from '@/store'
 import { SectionToggle } from './settings/controls'
-import { useProviderModels } from './settings/useProviderModels'
+import type { ProviderModelsState } from './settings/useProviderModels'
 import { ProviderSection } from './settings/ProviderSection'
 import { SearchSection } from './settings/SearchSection'
 import { ImagesSection } from './settings/ImagesSection'
@@ -10,13 +10,12 @@ import { AdvancedSection } from './settings/AdvancedSection'
 import { StorageSection } from './settings/StorageSection'
 import { DarkModeCard } from './settings/DarkModeCard'
 
-export function SettingsPanel() {
+export function SettingsPanel({ providerModels }: { providerModels: ProviderModelsState }) {
   const settings = useSettingsStore((s) => s.settings)
   const isLoading = useSettingsStore((s) => s.isLoading)
   const error = useSettingsStore((s) => s.error)
   const loadSettings = useSettingsStore((s) => s.loadSettings)
   const saveSettings = useSettingsStore((s) => s.saveSettings)
-  const providerModels = useProviderModels(settings, saveSettings)
 
   if (!settings) {
     return (

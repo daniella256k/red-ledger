@@ -4,6 +4,7 @@ import { useConversationStore, useSettingsStore, useUIStore } from '@/store'
 import { selectComposer } from '@/store/conversationStore'
 import type { useStreaming } from '@/hooks/useStreaming'
 import { ContextMeter } from './ContextMeter'
+import { ModelPicker } from './ModelPicker'
 import type { ImageAttachment, ImageAttachmentMimeType } from '@/types'
 import { IMAGE_EXTENSION_BY_MIME_TYPE, isImageMimeType } from '@/lib/attachments'
 
@@ -243,7 +244,7 @@ export function ChatInput({ streaming }: ChatInputProps) {
             isDisabled
               ? 'Loading settings...'
               : isStreaming
-                ? 'Waiting for response...'
+                ? (isCompacting ? 'Summarizing the chat...' : 'Generating response...')
                 : activeConversationId
                   ? 'Type a message... (Enter to send)'
                   : 'Start a new conversation... (Enter to send)'
@@ -283,15 +284,10 @@ export function ChatInput({ streaming }: ChatInputProps) {
         )}
       </div>
 
-      {(isStreaming || contextUsage || canCompact) && (
-        <div className="flex items-center gap-2 mt-2 text-xs text-soft-charcoal/40">
-          {isStreaming && (
-            <>
-              <span className="loading loading-dots loading-xs text-rca-red" />
-              <span>{isCompacting ? 'Summarizing the chat...' : 'Generating response...'}</span>
-            </>
-          )}
-          <div className="ml-auto flex items-center gap-3">
+      {settings && (
+        <div className="flex items-center gap-3 mt-2 text-xs text-soft-charcoal/40">
+          <ModelPicker />
+          <div className="ml-auto flex shrink-0 items-center gap-3">
             {canCompact && !isStreaming && (
               <button
                 type="button"

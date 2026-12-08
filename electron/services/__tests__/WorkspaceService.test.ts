@@ -15,7 +15,7 @@ const BASE_SETTINGS: Settings = {
     custom: { apiKey: '', baseUrl: 'http://localhost:8080/v1', models: [] }
   },
   defaultModel: 'gpt-4',
-  reasoningEnabled: true,
+  reasoningEffort: 'medium',
   temperatureEnabled: false,
   temperature: 0.7,
   maxTokensEnabled: false,

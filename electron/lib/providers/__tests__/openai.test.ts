@@ -47,6 +47,15 @@ describe('OpenAI-compatible request body', () => {
     expect(set.body.temperature).toBe(0.3)
   })
 
+  it('sends the reasoning effort as reasoning_effort, and nothing when unset', async () => {
+    const unset = await stream(new OpenAIProvider('key', 'https://api.example/v1'), [STOP])
+    expect(unset.body).not.toHaveProperty('reasoning_effort')
+
+    vi.restoreAllMocks()
+    const set = await stream(new OpenAIProvider('key', 'https://api.example/v1'), [STOP], { reasoningEffort: 'xhigh' })
+    expect(set.body.reasoning_effort).toBe('xhigh')
+  })
+
   it('uses max_completion_tokens for OpenAI and max_tokens for compatible servers', async () => {
     const openai = await stream(
       new OpenAIProvider('key', 'https://api.openai.com/v1', { maxTokensField: 'max_completion_tokens' }),
@@ -251,7 +260,7 @@ describe('prompt caching', () => {
         .mockRejectedValueOnce(badRequest('thinking.type "disabled" is not supported for this model'))
         .mockResolvedValue(sse(STOP))
 
-      const first = await send(new OpenRouterProvider('key'), { reasoningEnabled: false })
+      const first = await send(new OpenRouterProvider('key'), { reasoningEffort: 'none' })
 
       expect(post.mock.calls[0][1]).toHaveProperty('reasoning', { enabled: false })
       const retried = post.mock.calls[1][1] as Record<string, unknown>
@@ -263,16 +272,16 @@ describe('prompt caching', () => {
       expect(first).toContainEqual({ type: 'text', content: 'Hi' })
 
       // The next round (a new provider, as each request makes) doesn't fail first, and isn't told again.
-      const second = await send(new OpenRouterProvider('key'), { reasoningEnabled: false, cacheKey: 'chat-2' })
+      const second = await send(new OpenRouterProvider('key'), { reasoningEffort: 'none', cacheKey: 'chat-2' })
       expect(post).toHaveBeenCalledTimes(3)
       const next = post.mock.calls[2][1] as Record<string, unknown>
       expect(next).not.toHaveProperty('reasoning')
       expect(next.session_id).toBe('chat-2')
       expect(second.some((chunk) => chunk.type === 'notice')).toBe(false)
 
-      // Reasoning on is a different value, still sent.
-      await send(new OpenRouterProvider('key'), { reasoningEnabled: true })
-      expect(post.mock.calls[3][1]).toHaveProperty('reasoning', { enabled: true })
+      // An effort level is a different value, still sent.
+      await send(new OpenRouterProvider('key'), { reasoningEffort: 'high' })
+      expect(post.mock.calls[3][1]).toHaveProperty('reasoning', { effort: 'high' })
     })
 
     it('leaves groups out one at a time, caching hints last, when the message names none', async () => {
@@ -281,7 +290,7 @@ describe('prompt caching', () => {
         .mockRejectedValueOnce(badRequest('Invalid request'))
         .mockResolvedValue(sse(STOP))
 
-      await send(new OpenRouterProvider('key'), { reasoningEnabled: true })
+      await send(new OpenRouterProvider('key'), { reasoningEffort: 'medium' })
 
       const bodies = post.mock.calls.map((call) => call[1] as Record<string, unknown>)
       expect(bodies.map((body) => ['reasoning', 'stream_options', 'cache_control'].filter((field) => field in body))).toEqual([

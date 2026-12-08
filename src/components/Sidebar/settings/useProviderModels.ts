@@ -13,8 +13,9 @@ export interface ProviderModelsState {
 
 /**
  * Fetches the active provider's model list and keeps the saved model
- * selection and favorites consistent with it. Runs from the panel (not the
- * Provider section) so the selection stays synced while that section is collapsed.
+ * selection and favorites consistent with it. Runs from the Sidebar, so the
+ * list stays current while Settings is closed (the model picker under the
+ * message box offers it too).
  */
 export function useProviderModels(
   settings: Settings | null,

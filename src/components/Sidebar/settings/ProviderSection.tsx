@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Star } from 'lucide-react'
 import type { ModelOptions, ProviderName, ProviderSettings, Settings, ToolsMode, VisionMode } from '@/types'
 import { parseContextWindow, withModelOptions } from '@/lib/modelOptions'
+import { activeModelOf, withActiveModel } from '@/lib/activeModel'
+import { EFFORT_HELP, EffortSlider } from '@/components/ui/EffortSlider'
 import {
   ApiKeyInput,
   HelpIcon,
@@ -13,7 +15,6 @@ import {
 } from './controls'
 import {
   PROVIDERS,
-  PROVIDERS_ALLOW_BLANK_MODEL,
   PROVIDERS_WITHOUT_API_KEY,
   PROVIDER_DEFAULT_BASE_URLS,
   PROVIDER_PREFERRED_MODELS
@@ -34,9 +35,7 @@ export function ProviderSection({
   refreshModels
 }: ProviderSectionProps) {
   const activeProvider = settings.providers[settings.activeProvider]
-  const activeProviderModel = activeProvider.selectedModel !== undefined
-    ? activeProvider.selectedModel
-    : (PROVIDER_PREFERRED_MODELS[settings.activeProvider] || '')
+  const activeProviderModel = activeModelOf(settings)
 
   const saveActiveProvider = (patch: Partial<ProviderSettings>, extra: Partial<Settings> = {}) =>
     saveSettings({
@@ -48,11 +47,10 @@ export function ProviderSection({
       }
     })
 
+  // The picker under the message box saves the same way.
   const saveActiveProviderModel = (model: string) => {
-    const trimmed = model.trim()
-    const allowBlank = PROVIDERS_ALLOW_BLANK_MODEL.has(settings.activeProvider)
-    if (!allowBlank && trimmed.length === 0) return
-    saveActiveProvider({ selectedModel: trimmed }, trimmed ? { defaultModel: trimmed } : {})
+    const next = withActiveModel(settings, model)
+    if (next) saveSettings(next)
   }
 
   // Settings for the model picked above; chats on that model use them.
@@ -219,6 +217,19 @@ export function ProviderSection({
                 </button>
               </div>
             )}
+          </div>
+
+          {/* Reasoning effort; the slider under the message box is the same setting */}
+          <div>
+            <div className="mb-1 flex items-center gap-1">
+              <label htmlFor="reasoning-effort" className={INLINE_LABEL_CLASS}>Effort</label>
+              <HelpIcon title={EFFORT_HELP} label="Effort help" />
+            </div>
+            <EffortSlider
+              id="reasoning-effort"
+              value={settings.reasoningEffort}
+              onChange={(reasoningEffort) => saveSettings({ ...settings, reasoningEffort })}
+            />
           </div>
 
           {/* The model's own settings */}

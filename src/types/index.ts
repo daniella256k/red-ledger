@@ -57,11 +57,15 @@ export interface ImageGenerationSettings {
 
 // ─── Settings ────────────────────────────────────────────────────────────────
 
+/** Reasoning effort, lowest first (see REASONING_EFFORTS). 'none' is off. */
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
 export interface Settings {
   activeProvider: ProviderName
   providers: Record<ProviderName, ProviderSettings>
   defaultModel: string
-  reasoningEnabled: boolean
+  /** How hard reasoning models think; 'none' switches reasoning off. */
+  reasoningEffort: ReasoningEffort
   temperatureEnabled: boolean
   temperature: number     // 0.0–2.0
   maxTokensEnabled: boolean
@@ -192,6 +196,8 @@ export interface ConversationRequestInfo {
   temperature: number | null   // null = provider default
   maxTokens: number | null     // null = provider default
   reasoningEnabled: boolean
+  /** The effort asked for; missing on requests saved before effort levels. */
+  reasoningEffort?: ReasoningEffort
   searchToolsEnabled: boolean
   contextProfile: string | null
   /** Context used by the reply to this request; carried over from the previous one until it finishes. */

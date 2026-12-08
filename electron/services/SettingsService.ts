@@ -19,6 +19,7 @@ import {
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_NAMES, isProviderName } from '../../src/lib/providers'
 import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '../../src/lib/modelOptions'
 import { DEFAULT_IMAGE_MODELS, isImageGenerationProvider } from '../../src/lib/toolImages'
+import { DEFAULT_REASONING_EFFORT, isReasoningEffort } from '../../src/lib/reasoningEffort'
 
 const DEFAULT_SETTINGS: Settings = {
   activeProvider: DEFAULT_PROVIDER,
@@ -51,7 +52,7 @@ const DEFAULT_SETTINGS: Settings = {
     }
   },
   defaultModel: DEFAULT_MODEL,
-  reasoningEnabled: true,
+  reasoningEffort: DEFAULT_REASONING_EFFORT,
   temperatureEnabled: false,
   temperature: 1.0,
   maxTokensEnabled: false,
@@ -528,9 +529,11 @@ export function sanitizeSettings(settings: Partial<Settings> | undefined): Setti
     ? s.temperatureEnabled
     : DEFAULT_SETTINGS.temperatureEnabled
 
-  const reasoningEnabled = typeof s.reasoningEnabled === 'boolean'
-    ? s.reasoningEnabled
-    : DEFAULT_SETTINGS.reasoningEnabled
+  // Settings from before effort levels had an on/off switch: off becomes 'none'.
+  const legacyReasoningOff = (s as { reasoningEnabled?: unknown }).reasoningEnabled === false
+  const reasoningEffort = isReasoningEffort(s.reasoningEffort)
+    ? s.reasoningEffort
+    : legacyReasoningOff ? 'none' : DEFAULT_SETTINGS.reasoningEffort
 
   // Clamp maxTokens: 1–128000
   const maxTokens = typeof s.maxTokens === 'number' && !isNaN(s.maxTokens)
@@ -545,7 +548,7 @@ export function sanitizeSettings(settings: Partial<Settings> | undefined): Setti
     activeProvider,
     providers,
     defaultModel,
-    reasoningEnabled,
+    reasoningEffort,
     temperatureEnabled,
     temperature,
     maxTokensEnabled,

@@ -11,7 +11,7 @@ import {
   type ReasoningEcho
 } from './base'
 import { registerProvider } from './registry'
-import type { StreamChunk, ToolCall } from '../../../src/types'
+import type { ReasoningEffort, StreamChunk, ToolCall } from '../../../src/types'
 
 const MAX_429_RETRIES = 3
 const BASE_RETRY_DELAY_MS = 1000
@@ -355,12 +355,12 @@ export class OpenAIProvider extends BaseLLMProvider {
     return apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {}
   }
 
-  protected buildReasoningControls(reasoningEnabled: boolean | undefined): Record<string, unknown> | undefined {
-    if (reasoningEnabled !== false) return undefined
+  protected buildReasoningControls(reasoningEffort: ReasoningEffort | undefined): Record<string, unknown> | undefined {
+    if (!reasoningEffort) return undefined
 
-    // OpenAI-compatible endpoints that support this field can lower/disable
-    // explicit reasoning traces; endpoints that reject it are retried without it.
-    return { reasoning_effort: 'none' }
+    // OpenAI-style effort; endpoints and models that reject the field or the
+    // level are retried without it, so the model's own default applies.
+    return { reasoning_effort: reasoningEffort }
   }
 
   sendStreaming(options: ProviderSendOptions): AbortHandle {
@@ -380,7 +380,7 @@ export class OpenAIProvider extends BaseLLMProvider {
   }
 
   private async _stream(options: ProviderSendOptions, controller: AbortController): Promise<void> {
-    const { messages, model, tools, temperature, maxTokens, reasoningEnabled, extraBody, cacheKey, onChunk } = options
+    const { messages, model, tools, temperature, maxTokens, reasoningEffort, extraBody, cacheKey, onChunk } = options
 
     const body: Record<string, unknown> = {
       model,
@@ -392,7 +392,7 @@ export class OpenAIProvider extends BaseLLMProvider {
       ...(temperature !== undefined ? { temperature } : {})
     }
 
-    const reasoningControls = this.buildReasoningControls(reasoningEnabled)
+    const reasoningControls = this.buildReasoningControls(reasoningEffort)
     if (reasoningControls) {
       Object.assign(body, reasoningControls)
     }
@@ -488,7 +488,7 @@ export class OpenAIProvider extends BaseLLMProvider {
     }
 
     // Asked for no reasoning, but the model can't switch it off: say so once.
-    if (reasoningEnabled === false && dropped.some((group) => group.name === 'reasoning')
+    if (reasoningEffort === 'none' && dropped.some((group) => group.name === 'reasoning')
       && !reasoningOffNoticeShown.has(rejectionKey)) {
       reasoningOffNoticeShown.add(rejectionKey)
       onChunk({ type: 'notice', content: `${model} can't switch reasoning off, so it reasons anyway.` })

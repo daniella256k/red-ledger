@@ -3,6 +3,7 @@ import { Info } from 'lucide-react'
 import { resolveConversationProfile, useContextProfileStore, useConversationStore } from '@/store'
 import { contextRatio, describeCacheUsage, describeContextUsage } from '@/lib/contextUsage'
 import type { Conversation, ContextUsage, Message, ProviderName } from '@/types'
+import { reasoningEffortLabel } from '@/lib/reasoningEffort'
 
 const PROVIDER_LABELS: Record<ProviderName, string> = {
   openai: 'OpenAI',
@@ -163,7 +164,12 @@ export function ChatInfoPopover({ conversation }: { conversation: Conversation }
                   label="Max tokens"
                   value={lastRequest.maxTokens === null ? 'Provider default' : lastRequest.maxTokens.toLocaleString()}
                 />
-                <InfoRow label="Reasoning" value={lastRequest.reasoningEnabled ? 'On' : 'Off'} />
+                <InfoRow
+                  label="Reasoning"
+                  value={lastRequest.reasoningEffort
+                    ? reasoningEffortLabel(lastRequest.reasoningEffort)
+                    : lastRequest.reasoningEnabled ? 'On' : 'Off'}
+                />
                 <InfoRow label="Web search" value={lastRequest.searchToolsEnabled ? 'On' : 'Off'} />
                 {lastRequest.usage && (
                   <InfoRow label="Context used" value={describeContextRow(lastRequest.usage)} />

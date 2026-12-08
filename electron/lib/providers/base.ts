@@ -1,4 +1,4 @@
-import type { ContextUsage, ReasoningEcho, StreamChunk } from '../../../src/types'
+import type { ContextUsage, ReasoningEcho, ReasoningEffort, StreamChunk } from '../../../src/types'
 
 export type { ReasoningEcho }
 
@@ -75,7 +75,8 @@ export interface ProviderSendOptions {
   tools: ToolDefinition[]
   temperature?: number
   maxTokens?: number
-  reasoningEnabled?: boolean
+  /** Left out, the request carries no reasoning setting and the model's default applies. */
+  reasoningEffort?: ReasoningEffort
   extraBody?: Record<string, unknown>
   /**
    * Stable id for the chat. Servers that route by it send the chat's requests
