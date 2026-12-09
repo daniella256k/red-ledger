@@ -7,6 +7,8 @@ import type {
   ProviderSettings,
   ModelOptions,
   ImageGenerationSettings,
+  VideoGenerationSettings,
+  VideoModelInfo,
   McpServerConfig
 } from '../../src/types'
 import {
@@ -19,6 +21,7 @@ import {
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_NAMES, isProviderName } from '../../src/lib/providers'
 import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '../../src/lib/modelOptions'
 import { DEFAULT_IMAGE_MODELS, isImageGenerationProvider } from '../../src/lib/toolImages'
+import { DEFAULT_MAX_VIDEO_SECONDS, DEFAULT_VIDEO_MODEL, MAX_VIDEO_SECONDS_LIMIT } from '../../src/lib/toolVideos'
 import { DEFAULT_REASONING_EFFORT, isReasoningEffort } from '../../src/lib/reasoningEffort'
 
 const DEFAULT_SETTINGS: Settings = {
@@ -76,6 +79,15 @@ const DEFAULT_SETTINGS: Settings = {
     enabled: false,
     provider: 'openrouter',
     model: DEFAULT_IMAGE_MODELS.openrouter
+  },
+  videoGeneration: {
+    enabled: false,
+    model: DEFAULT_VIDEO_MODEL,
+    modelInfo: null,
+    resolution: '',
+    quality: '',
+    maxDuration: DEFAULT_MAX_VIDEO_SECONDS,
+    audio: true
   },
   mcpServers: []
 }
@@ -431,6 +443,62 @@ export function sanitizeImageGeneration(value: unknown): ImageGenerationSettings
   }
 }
 
+function stringList(value: unknown, limit = 40): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const list = [...new Set(value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0 && item.length <= 40).map((item) => item.trim()))]
+  return list.length > 0 ? list.slice(0, limit) : undefined
+}
+
+/** A stored video model listing entry, kept to known fields and sane values; null when it isn't one. */
+export function sanitizeVideoModelInfo(value: unknown): VideoModelInfo | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+  if (!id) return null
+  const durations = Array.isArray(raw.durations)
+    ? [...new Set(raw.durations.filter((item): item is number => Number.isInteger(item) && item > 0 && item <= 600))].sort((a, b) => a - b)
+    : []
+  const frameImages = Array.isArray(raw.frameImages)
+    ? raw.frameImages.filter((item): item is 'first_frame' | 'last_frame' => item === 'first_frame' || item === 'last_frame')
+    : []
+  const aspectRatios = stringList(raw.aspectRatios)
+  const resolutions = stringList(raw.resolutions)
+  const qualities = stringList(raw.qualities)
+  return {
+    id,
+    ...(typeof raw.name === 'string' && raw.name.trim() ? { name: raw.name.trim().slice(0, 200) } : {}),
+    ...(durations.length > 0 ? { durations } : {}),
+    ...(aspectRatios ? { aspectRatios } : {}),
+    ...(resolutions ? { resolutions } : {}),
+    ...(qualities ? { qualities } : {}),
+    ...(frameImages.length > 0 ? { frameImages: [...new Set(frameImages)] } : {}),
+    ...(typeof raw.audio === 'boolean' ? { audio: raw.audio } : {})
+  }
+}
+
+/** Video generation settings, each field falling back to its default; a blank model takes FLUX 3.1 Video. */
+export function sanitizeVideoGeneration(value: unknown): VideoGenerationSettings {
+  const raw = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  const defaults = DEFAULT_SETTINGS.videoGeneration
+  const model = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : defaults.model
+  const modelInfo = sanitizeVideoModelInfo(raw.modelInfo)
+  const maxDuration = typeof raw.maxDuration === 'number' && Number.isFinite(raw.maxDuration)
+    ? Math.min(MAX_VIDEO_SECONDS_LIMIT, Math.max(1, Math.round(raw.maxDuration)))
+    : defaults.maxDuration
+  const shortText = (item: unknown) => (typeof item === 'string' && item.length <= 40 ? item.trim() : '')
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : defaults.enabled,
+    model,
+    modelInfo: modelInfo?.id === model ? modelInfo : null,
+    resolution: shortText(raw.resolution),
+    quality: shortText(raw.quality),
+    maxDuration,
+    audio: typeof raw.audio === 'boolean' ? raw.audio : defaults.audio
+  }
+}
+
 function sanitizeMcpServer(value: unknown, index: number): McpServerConfig | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const raw = value as Record<string, unknown>
@@ -585,6 +653,7 @@ export function sanitizeSettings(settings: Partial<Settings> | undefined): Setti
       ? s.imagesSectionExpanded
       : DEFAULT_SETTINGS.imagesSectionExpanded,
     imageGeneration: sanitizeImageGeneration(s.imageGeneration),
+    videoGeneration: sanitizeVideoGeneration(s.videoGeneration),
     mcpServers: sanitizeMcpServers(s.mcpServers)
   }
 }

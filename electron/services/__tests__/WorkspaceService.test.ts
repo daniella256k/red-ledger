@@ -36,6 +36,7 @@ const BASE_SETTINGS: Settings = {
   customToolsSectionExpanded: false,
   imagesSectionExpanded: false,
   imageGeneration: { enabled: false, provider: 'openrouter', model: 'google/gemini-2.5-flash-image' },
+  videoGeneration: { enabled: false, model: 'black-forest-labs/flux-3-1-video', modelInfo: null, resolution: '', quality: '', maxDuration: 10, audio: true },
   mcpServers: []
 }
 

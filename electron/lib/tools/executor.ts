@@ -17,6 +17,7 @@ import './wikiSearch'
 import './fetchUrl'
 import './drawSvg'
 import './generateImage'
+import './generateVideo'
 import './calculate'
 
 /**

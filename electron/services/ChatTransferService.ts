@@ -8,7 +8,8 @@ import type { ConversationService } from './ConversationService'
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, isProviderName } from '../../src/lib/providers'
 import { BLOB_ID_PATTERN, isImageMimeType } from '../../src/lib/attachments'
 import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
-import { sniffImageMimeType, toolResultImage } from '../../src/lib/toolImages'
+import { sniffImageMimeType, toolResultImages } from '../../src/lib/toolImages'
+import { sniffVideoMimeType, toolResultVideo } from '../../src/lib/toolVideos'
 import { createHash } from 'crypto'
 
 export type ChatExportFormat = 'markdown' | 'xml'
@@ -26,6 +27,8 @@ export interface ExportedToolImage {
 
 /** Largest tool image taken from a file. */
 const MAX_IMPORTED_TOOL_IMAGE_BYTES = 25 * 1024 * 1024
+/** Largest generated clip taken from a file. */
+const MAX_IMPORTED_TOOL_VIDEO_BYTES = 250 * 1024 * 1024
 
 export interface ImportedConversation {
   conversation: Conversation
@@ -55,19 +58,25 @@ export class ChatTransferService {
     return serializeXml(conversation, messages, activeMessageId, (message) => this.toolImagesOf(message))
   }
 
-  /** The stored images a message's tool calls made, each once; removed ones are left out. */
+  /** The stored images and clips a message's tool calls made, each once; removed ones are left out. */
   private toolImagesOf(message: Message): ExportedToolImage[] {
     const images = new Map<string, ExportedToolImage>()
     for (const toolCall of parseStoredToolCalls(message.toolCalls) ?? []) {
-      const image = toolResultImage(toolCall)
-      if (!image || images.has(image.blobId)) continue
-      const blob = this.conversations.getAttachmentBlob(image.blobId)
-      if (!blob) continue
-      images.set(image.blobId, {
-        blobId: image.blobId,
-        mimeType: blob.mimeType,
-        dataUrl: `data:${blob.mimeType};base64,${blob.data.toString('base64')}`
-      })
+      const video = toolResultVideo(toolCall)
+      const blobIds = [
+        ...toolResultImages(toolCall).map(({ image }) => image.blobId),
+        ...(video ? [video.blobId] : [])
+      ]
+      for (const blobId of blobIds) {
+        if (images.has(blobId)) continue
+        const blob = this.conversations.getAttachmentBlob(blobId)
+        if (!blob) continue
+        images.set(blobId, {
+          blobId,
+          mimeType: blob.mimeType,
+          dataUrl: `data:${blob.mimeType};base64,${blob.data.toString('base64')}`
+        })
+      }
     }
     return [...images.values()]
   }
@@ -471,8 +480,9 @@ function parseAttachmentNode(node: XmlNode): Attachment | null {
 }
 
 /**
- * A tool image from the file, kept only when its bytes are an image and hash
- * to the id the tool results use (so they point at exactly this picture).
+ * A tool image (or generated clip) from the file, kept only when its bytes
+ * are an image or video and hash to the id the tool results use (so they
+ * point at exactly this picture).
  */
 function parseToolImageNode(node: XmlNode): { data: Buffer; mimeType: string } | null {
   const blobId = node.attrs.blobId?.trim() ?? ''
@@ -480,9 +490,11 @@ function parseToolImageNode(node: XmlNode): { data: Buffer; mimeType: string } |
   const match = /^data:[^;,]+;base64,(.*)$/s.exec(node.text.trim())
   if (!match) return null
   const data = Buffer.from(match[1], 'base64')
-  if (data.length === 0 || data.length > MAX_IMPORTED_TOOL_IMAGE_BYTES) return null
-  const mimeType = sniffImageMimeType(data)
+  if (data.length === 0) return null
+  const imageType = sniffImageMimeType(data)
+  const mimeType = imageType ?? sniffVideoMimeType(data)
   if (!mimeType) return null
+  if (data.length > (imageType ? MAX_IMPORTED_TOOL_IMAGE_BYTES : MAX_IMPORTED_TOOL_VIDEO_BYTES)) return null
   if (createHash('sha256').update(data).digest('hex') !== blobId) return null
   return { data, mimeType }
 }

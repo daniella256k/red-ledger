@@ -45,12 +45,14 @@ export interface ToolImages {
    * skips the work when not.
    */
   shownToModel: boolean
-  /** Keeps an image with the reply being written; returns its stored id. */
+  /** Keeps an image (or a clip) with the reply being written; returns its stored id. */
   save(data: Buffer, mimeType: string): string
   /** An image in this chat (attached or made by a tool) by its image_id; null when none or several match. */
   find(imageId: string): ToolImage | null
   /** A draw_svg drawing as a PNG, the way the chat shows it. */
   renderSvg(svg: string): Promise<{ data: Buffer; width: number; height: number }>
+  /** Stills from a stored clip, first and last frame and evenly between, as JPEGs. */
+  videoFrames(blobId: string, count: number): Promise<Array<{ data: Buffer; mimeType: 'image/jpeg'; at: number }>>
 }
 
 /** Options the chat loop passes with each call. */

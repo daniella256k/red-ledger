@@ -22,6 +22,7 @@ import { registerLlmHandlers } from './ipc/llm'
 import { cancelAllTurns, cancelConversationTurn, registerTurnHandlers, shutdownTurns } from './ipc/turns'
 import { initSearchService } from './ipc/search'
 import { initImageGenerationService } from './services/ImageGenerationService'
+import { initVideoGenerationService } from './services/VideoGenerationService'
 import { registerMcpHandlers, getMcpService } from './ipc/mcp'
 import { registerCustomToolHandlers, getCustomToolService } from './ipc/customTools'
 import { registerTransferHandlers } from './ipc/transfer'
@@ -31,6 +32,7 @@ import { registerFileHistoryHandlers } from './ipc/fileHistory'
 import { handleIpc } from './ipc/typedIpc'
 import { assertObject } from './ipc/validate'
 import { ATTACHMENT_URL_SCHEME } from '../src/lib/attachments'
+import { blobResponse } from './services/blobResponse'
 import { fitWindowState, loadWindowState, saveWindowState } from './services/windowState'
 
 // Development runs (electron-vite dev/preview) keep their own profile, so they
@@ -43,7 +45,8 @@ if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
 // Saved images are served from the database at rl-blob://<sha256>. Must be
 // declared before the app is ready.
 protocol.registerSchemesAsPrivileged([
-  { scheme: ATTACHMENT_URL_SCHEME, privileges: { standard: true, secure: true } }
+  // stream: generated clips play (and seek) in <video>.
+  { scheme: ATTACHMENT_URL_SCHEME, privileges: { standard: true, secure: true, stream: true } }
 ])
 
 type RendererMenuAction = 'exportChat' | 'importChat'
@@ -434,6 +437,7 @@ function registerIpcHandlers(): void {
   initSearchService(getCurrentSettings)
   // Image generation (uses the OpenRouter or OpenAI key from Providers)
   initImageGenerationService(getCurrentSettings)
+  initVideoGenerationService(getCurrentSettings)
 
   // 6. MCP connections (registers each server's tools in the tool registry)
   // Sign-in tokens live next to settings.json (so portable mode keeps them together).
@@ -597,17 +601,27 @@ function documentProcessChannel(): TaskChannel {
 // ─── App Lifecycle ───────────────────────────────────────────────────────────
 
 /**
- * Serves saved images to the page. Ids are content hashes, and responses are
- * never cached, so Chromium keeps no second copy of an image on disk and a
- * removed image is gone at once.
+ * Serves saved images and clips to the page. Ids are content hashes, and
+ * responses are never cached, so Chromium keeps no second copy on disk and a
+ * removed image is gone at once. Clips are asked for in byte ranges as they
+ * play, so the last one read is kept in memory briefly instead of reading it
+ * from the database again for every range.
  */
 function registerAttachmentProtocol(): void {
+  let recent: { id: string; blob: { data: Buffer; mimeType: string }; timer: ReturnType<typeof setTimeout> } | null = null
   protocol.handle(ATTACHMENT_URL_SCHEME, (request) => {
-    const blob = getConversationService().getAttachmentBlob(new URL(request.url).hostname)
-    if (!blob) return new Response('Not found', { status: 404 })
-    return new Response(new Uint8Array(blob.data), {
-      headers: { 'Content-Type': blob.mimeType, 'Cache-Control': 'no-store' }
-    })
+    const id = new URL(request.url).hostname
+    const range = request.headers.get('range')
+    let blob = recent?.id === id ? recent.blob : null
+    if (!blob) {
+      blob = getConversationService().getAttachmentBlob(id)
+      if (!blob) return new Response('Not found', { status: 404 })
+    }
+    if (range) {
+      if (recent) clearTimeout(recent.timer)
+      recent = { id, blob, timer: setTimeout(() => { recent = null }, 30_000) }
+    }
+    return blobResponse(blob, range)
   })
 }
 

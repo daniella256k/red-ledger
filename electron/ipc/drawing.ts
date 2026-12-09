@@ -8,6 +8,8 @@ import { imageExtension } from '../../src/lib/toolImages'
 import { getConversationService } from './db'
 import { getImageGenerationService } from '../services/ImageGenerationService'
 import { isImageGenerationProvider } from '../../src/lib/toolImages'
+import { getVideoGenerationService } from '../services/VideoGenerationService'
+import { videoExtension } from '../../src/lib/toolVideos'
 
 /** Largest drawing file the page may ask to save. */
 const MAX_DRAWING_BYTES = 64 * 1024 * 1024
@@ -24,6 +26,8 @@ export function registerDrawingHandlers(): void {
     return getImageGenerationService().listModels(provider)
   })
 
+  handleIpc('videos:listModels', () => getVideoGenerationService().listModels())
+
   // Copied here: the page can't read the bytes of an rl-blob: image back off a canvas.
   handleIpc('drawing:copyImage', async (_event, blobIdRaw) => {
     const blobId = assertString(blobIdRaw, 'blobId')
@@ -36,7 +40,7 @@ export function registerDrawingHandlers(): void {
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })])
   })
 
-  // A generated image: the page names it by its stored id, never sends bytes or a path.
+  // A generated image or clip: the page names it by its stored id, never sends bytes or a path.
   handleIpc('drawing:saveImage', async (event, blobIdRaw, nameRaw) => {
     const blobId = assertString(blobIdRaw, 'blobId')
     assertString(nameRaw, 'name')
@@ -44,13 +48,14 @@ export function registerDrawingHandlers(): void {
     const blob = getConversationService().getAttachmentBlob(blobId)
     if (!blob) return { ok: false, canceled: false, error: 'This image is no longer stored.' } as const
 
-    const extension = imageExtension(blob.mimeType)
+    const isVideo = blob.mimeType.startsWith('video/')
+    const extension = isVideo ? videoExtension(blob.mimeType) : imageExtension(blob.mimeType)
     const win = BrowserWindow.fromWebContents(event.sender) || null
     const dialogOptions = {
-      title: 'Save Image',
+      title: isVideo ? 'Save Video' : 'Save Image',
       defaultPath: `${drawingFileName(nameRaw)}.${extension}`,
       filters: [
-        { name: `${extension.toUpperCase()} Image`, extensions: [extension] },
+        { name: `${extension.toUpperCase()} ${isVideo ? 'Video' : 'Image'}`, extensions: [extension] },
         { name: 'All Files', extensions: ['*'] }
       ]
     }

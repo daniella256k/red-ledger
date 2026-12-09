@@ -9,6 +9,7 @@ import {
   imageGenerationProblem,
   imageModelLabel
 } from '@/lib/toolImages'
+import { VideoSection } from './VideoSection'
 import { HelpIcon, INLINE_LABEL_CLASS, SMALL_BUTTON_CLASS, SectionToggle, ToggleRow, type SettingsSectionProps } from './controls'
 
 /** Chooses "type an id" in the model list. */
@@ -40,7 +41,7 @@ export function ImagesSection({ settings, saveSettings }: SettingsSectionProps) 
   return (
     <>
       <SectionToggle
-        label="Images"
+        label="Images and Video"
         expanded={settings.imagesSectionExpanded}
         onToggle={() => saveSettings({ ...settings, imagesSectionExpanded: !settings.imagesSectionExpanded })}
       />
@@ -144,6 +145,10 @@ export function ImagesSection({ settings, saveSettings }: SettingsSectionProps) 
             </div>
             {problem && <p className="text-[11px] text-warning">{problem}</p>}
           </fieldset>
+
+          <div className="border-t border-soft-charcoal/10 pt-3 space-y-3">
+            <VideoSection settings={settings} saveSettings={saveSettings} />
+          </div>
         </>
       )}
     </>

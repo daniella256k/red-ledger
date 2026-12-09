@@ -118,7 +118,8 @@ The LLM can invoke these tools during a conversation:
 | `wiki_search` | Search Wikipedia for article summaries |
 | `fetch_url` | Fetch and parse a full webpage by URL (includes extracted `links` for navigation) |
 | `draw_svg` | Draw an SVG picture, diagram or chart, shown in the chat with buttons to copy or save it as SVG or PNG. Models with Vision are shown the rendered drawing so they can check it |
-| `generate_image` | Make or edit a picture with an image model (Nano Banana or GPT Image through OpenRouter, or GPT Image through OpenAI). Off until turned on under Settings > Images; uses that provider's API key. Models with Vision are shown the result |
+| `generate_image` | Make or edit a picture with an image model (Nano Banana or GPT Image through OpenRouter, or GPT Image through OpenAI). Off until turned on under Settings > Images and Video; uses that provider's API key. Models with Vision are shown the result |
+| `generate_video` | Make a short clip with an OpenRouter video model (FLUX 3.1 Video by default; Veo, Seedance, Wan and others). Off until turned on under Settings > Images and Video, where resolution, quality, longest clip and sound are set; uses the OpenRouter API key. Can start from a picture. Stills of each clip are kept as images; models with Vision are shown them |
 
 MCP servers configured under Settings → Connections add their tools as `<server>__<tool>` (servers whose names collide get `-2`, `-3`, ...). Click a connected server's tool count to switch individual tools on or off; switched-off tools are never sent to the model, and tools a server adds later start on. View JSON shows the whole server list in the usual `mcpServers` format, with env and header values masked until revealed, and can be edited and applied in place.
 

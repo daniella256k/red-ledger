@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3'
 import { FileHistoryStore } from './FileHistoryService'
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, isProviderName } from '../../src/lib/providers'
 import { BLOB_ID_PATTERN, isImageMimeType } from '../../src/lib/attachments'
+import { isVideoMimeType } from '../../src/lib/toolVideos'
 import { parseSavedReasoning } from '../lib/savedReasoning'
 import type {
   Attachment,
@@ -1157,12 +1158,12 @@ export class ConversationService {
   }
 
   /**
-   * Stores an image a tool made (a generated picture, a drawing rendered for
-   * the model) under the reply that made it, so it lives and goes with that
+   * Stores an image or clip a tool made (a generated picture or video, a
+   * drawing rendered for the model) under the reply that made it, so it lives and goes with that
    * message like an attached image. Returns its id.
    */
   storeMessageImage(messageId: string, data: Buffer, mimeType: string): string {
-    if (!isImageMimeType(mimeType)) throw new Error(`Unsupported image type: ${mimeType}`)
+    if (!isImageMimeType(mimeType) && !isVideoMimeType(mimeType)) throw new Error(`Unsupported image type: ${mimeType}`)
     const store = this.db.transaction(() => {
       const blobId = this.putBlob(data, mimeType)
       this.linkBlobs(messageId, [blobId])
@@ -1187,7 +1188,7 @@ export class ConversationService {
     ).all(conversationId, idPrefix.length, idPrefix) as Array<{ blob_id: string }>
     if (rows.length !== 1) return null
     const blob = this.getAttachmentBlob(rows[0].blob_id)
-    return blob ? { ...blob, blobId: rows[0].blob_id } : null
+    return blob && blob.mimeType.startsWith('image/') ? { ...blob, blobId: rows[0].blob_id } : null
   }
 
   getAttachmentBlob(blobId: string): AttachmentBlob | null {
@@ -1338,8 +1339,10 @@ export class ConversationService {
         const record = isRecord(entry) ? entry : {}
         image = {
           blobId: row.blob_id,
-          name: typeof record.name === 'string' ? record.name : 'image',
-          mimeType: isImageMimeType(record.mimeType) ? record.mimeType : row.mime_type as ImageAttachmentMimeType,
+          name: typeof record.name === 'string' ? record.name : isVideoMimeType(row.mime_type) ? 'video' : 'image',
+          mimeType: isImageMimeType(record.mimeType)
+            ? record.mimeType
+            : isVideoMimeType(row.mime_type) ? row.mime_type : row.mime_type as ImageAttachmentMimeType,
           bytes: row.size,
           firstSentAt: row.created_at,
           lastChatActivityAt: row.updated_at,

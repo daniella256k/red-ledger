@@ -1,6 +1,7 @@
 import type { ImageGenerationProvider, ImageModelInfo, Settings, ToolCall } from '../types'
 import { BLOB_ID_PATTERN } from './attachments'
 import { DRAW_SVG_TOOL, drawingTitle } from './svgDrawing'
+import { GENERATE_VIDEO_TOOL, formatSeconds, videoFramesOf, videoTitle } from './toolVideos'
 
 /**
  * Images that tool calls produce (generate_image's pictures, and draw_svg's
@@ -11,8 +12,8 @@ import { DRAW_SVG_TOOL, drawingTitle } from './svgDrawing'
 
 export const GENERATE_IMAGE_TOOL = 'generate_image'
 
-/** Tools whose results can carry an image for the model to look at. */
-export const IMAGE_RESULT_TOOLS = new Set([GENERATE_IMAGE_TOOL, DRAW_SVG_TOOL])
+/** Tools whose results can carry images (or a clip's frames) for the model to look at. */
+export const IMAGE_RESULT_TOOLS = new Set([GENERATE_IMAGE_TOOL, DRAW_SVG_TOOL, GENERATE_VIDEO_TOOL])
 
 export const IMAGE_GENERATION_PROVIDERS: readonly ImageGenerationProvider[] = ['openrouter', 'openai']
 
@@ -123,14 +124,36 @@ export function toolResultImage(toolCall: ToolCall): ToolResultImage | null {
 }
 
 /**
- * A tool result as the model reads it: everything but the stored image's
- * full id (the model has the short image_id, and sees the image itself).
+ * A tool result as the model reads it: everything but the stored media's
+ * full ids (the model has the short image_id, and sees the images themselves).
  */
 export function resultWithoutImage(result: unknown): unknown {
-  if (!result || typeof result !== 'object' || Array.isArray(result) || !('image' in result)) return result
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result
+  if (!('image' in result) && !('video' in result) && !('frames' in result)) return result
   const rest: Record<string, unknown> = { ...result as Record<string, unknown> }
   delete rest.image
+  delete rest.video
+  if (Array.isArray(rest.frames)) {
+    rest.frames = rest.frames.map((frame) => {
+      if (!frame || typeof frame !== 'object') return frame
+      const { image_id: imageId, at } = frame as Record<string, unknown>
+      return { image_id: imageId, at_seconds: at }
+    })
+  }
   return rest
+}
+
+/** The images a tool call's result shows the model, each with how the tool images message names it. */
+export function toolResultImages(toolCall: ToolCall): Array<{ image: ToolResultImage; label: string }> {
+  if (toolCall.name === GENERATE_VIDEO_TOOL) {
+    const title = videoTitle(toolCall.arguments?.title)
+    return videoFramesOf(toolCall).map(({ at, ...image }) => ({
+      image,
+      label: `generate_video "${title}", frame at ${formatSeconds(at)} (image_id: ${imageIdFor(image.blobId)}):`
+    }))
+  }
+  const image = toolResultImage(toolCall)
+  return image ? [{ image, label: toolImageLabel(toolCall) }] : []
 }
 
 /** How the tool images message names one image. */

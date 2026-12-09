@@ -3,6 +3,7 @@ import { TurnService } from '../services/TurnService'
 import { executeTool } from '../lib/tools/executor'
 import type { ToolImages } from '../lib/tools/registry'
 import { rasterizeSvg } from '../services/SvgRasterizer'
+import { extractVideoFrames } from '../services/VideoFrames'
 import { getWorkspaceService } from './fs'
 import { getConversationService } from './db'
 import { getLlmService } from './llm'
@@ -79,7 +80,8 @@ export function registerTurnHandlers(deps: {
       const imageStore = {
         save: (data: Buffer, mimeType: string) => conversations.storeMessageImage(replyMessageId, data, mimeType),
         find: (imageId: string) => conversations.findConversationImage(conversationId, imageId),
-        renderSvg: (svg: string) => rasterizeSvg(svg)
+        renderSvg: (svg: string) => rasterizeSvg(svg),
+        videoFrames: (blobId: string, count: number) => extractVideoFrames(blobId, count)
       }
       return (toolCall, signal, options) => {
         const win = deps.getWindow()

@@ -316,12 +316,21 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
               <ul className="divide-y divide-weathered/60">
                 {visibleImages.map((image) => (
                   <li key={image.blobId} className="flex items-center gap-3 px-4 py-2">
-                    <img
-                      src={`${ATTACHMENT_URL_SCHEME}://${image.blobId}`}
-                      alt=""
-                      loading="lazy"
-                      className="h-10 w-10 shrink-0 rounded-sm border border-weathered object-cover bg-base-100"
-                    />
+                    {image.mimeType.startsWith('video/') ? (
+                      <video
+                        src={`${ATTACHMENT_URL_SCHEME}://${image.blobId}`}
+                        preload="metadata"
+                        muted
+                        className="h-10 w-10 shrink-0 rounded-sm border border-weathered object-cover bg-base-100"
+                      />
+                    ) : (
+                      <img
+                        src={`${ATTACHMENT_URL_SCHEME}://${image.blobId}`}
+                        alt=""
+                        loading="lazy"
+                        className="h-10 w-10 shrink-0 rounded-sm border border-weathered object-cover bg-base-100"
+                      />
+                    )}
                     <div className="flex-1 min-w-0">
                       <div className="truncate text-sm text-soft-charcoal" title={image.name}>{image.name}</div>
                       <div

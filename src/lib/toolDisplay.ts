@@ -167,6 +167,8 @@ export function describeToolCall(toolCall: ToolCall): { subject: string; filters
       return { subject: str(args.title) ?? 'drawing' }
     case 'generate_image':
       return { subject: str(args.title) ?? str(args.prompt) ?? 'image' }
+    case 'generate_video':
+      return { subject: str(args.title) ?? str(args.prompt) ?? 'video' }
     case 'calculate':
       return { subject: clip((str(args.expression) ?? '').replace(/\s+/g, ' '), 80) }
     default:
@@ -239,6 +241,7 @@ export function summarizeToolResult(toolCall: ToolCall): string {
     case 'draw_svg':
       return 'drawn'
     case 'generate_image':
+    case 'generate_video':
       return 'generated'
     case 'calculate':
       return typeof result.result === 'string' ? `= ${clip(result.result.replace(/\s+/g, ' '), 40)}` : 'done'

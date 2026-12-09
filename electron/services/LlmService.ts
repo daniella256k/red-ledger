@@ -16,10 +16,10 @@ import {
   TOOL_IMAGES_NOTE,
   imageGenerationProblem,
   imageIdFor,
-  toolImageLabel,
-  toolResultImage,
+  toolResultImages,
   type ToolResultImage
 } from '../../src/lib/toolImages'
+import { GENERATE_VIDEO_TOOL, videoGenerationProblem, videoToolParameters } from '../../src/lib/toolVideos'
 import { sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
 import { splitThinkingBlocks } from '../../src/lib/thinking'
 import { findMcpServerByPrefix, parseMcpToolName } from '../../src/lib/mcpConfig'
@@ -110,7 +110,7 @@ const TITLE_TEMPERATURE = 0.2
 const SEARCH_TOOLS_REQUIRING_API_KEYS = new Set(['web_search', 'org_search'])
 const ORG_SEARCH_TOOL_NAME = 'org_search'
 /** Built-in tools that reach the network; hidden in offline mode. */
-const NETWORK_TOOLS = new Set(['web_search', 'org_search', 'wiki_search', 'fetch_url', GENERATE_IMAGE_TOOL])
+const NETWORK_TOOLS = new Set(['web_search', 'org_search', 'wiki_search', 'fetch_url', GENERATE_IMAGE_TOOL, GENERATE_VIDEO_TOOL])
 
 /** web_search and org_search need Search switched on and a Tavily or SerpAPI key to work. */
 function hasSearchApiKey(settings: Settings): boolean {
@@ -271,10 +271,11 @@ export function buildToolImagesMessage(
 ): LLMMessage | null {
   const parts: Array<LLMTextContentPart | LLMImageUrlContentPart> = []
   for (const tc of toolCalls) {
-    const image = toolResultImage(tc)
-    const url = image ? imageUrl(image) : null
-    if (!url) continue
-    parts.push({ type: 'text', text: toolImageLabel(tc) }, { type: 'image_url', image_url: { url } })
+    for (const { image, label } of toolResultImages(tc)) {
+      const url = imageUrl(image)
+      if (!url) continue
+      parts.push({ type: 'text', text: label }, { type: 'image_url', image_url: { url } })
+    }
   }
   if (parts.length === 0) return null
   return { role: 'user', content: [{ type: 'text', text: TOOL_IMAGES_NOTE }, ...parts] }
@@ -723,6 +724,10 @@ export class LlmService {
 
   private withDynamicToolDescriptions(tools: ToolDefinition[], settings: Settings): ToolDefinition[] {
     return tools.map((tool) => {
+      // The chosen video model's clip lengths, shapes and frame options.
+      if (tool.function.name === GENERATE_VIDEO_TOOL) {
+        return { ...tool, function: { ...tool.function, parameters: videoToolParameters(settings.videoGeneration) } }
+      }
       if (tool.function.name !== ORG_SEARCH_TOOL_NAME) return tool
 
       return {
@@ -871,7 +876,7 @@ export class LlmService {
       const messages = this.buildHistory(request, settings, {
         acceptsImages: this.acceptsImages(settings, request.provider, request.model, info),
         showsToolImages: imagesShownToModel,
-        imageIds: availableToolNames.has(GENERATE_IMAGE_TOOL)
+        imageIds: availableToolNames.has(GENERATE_IMAGE_TOOL) || availableToolNames.has(GENERATE_VIDEO_TOOL)
       })
 
       for (let round = 1; ; round++) {
@@ -1052,6 +1057,8 @@ export class LlmService {
                     ? `Tool "${tc.name}" needs a Tavily or SerpAPI key in Settings.`
                     : tc.name === GENERATE_IMAGE_TOOL && imageGenerationProblem(settings)
                     ? imageGenerationProblem(settings)!
+                    : tc.name === GENERATE_VIDEO_TOOL && videoGenerationProblem(settings)
+                    ? videoGenerationProblem(settings)!
                     : `Tool "${tc.name}" is not available for this request.`,
                   code: 'PERMISSION_DENIED'
                 }
@@ -1157,6 +1164,7 @@ export class LlmService {
     return this.withDynamicToolDescriptions(getToolDefinitions(), settings).filter((tool) =>
       (!SEARCH_TOOLS_REQUIRING_API_KEYS.has(tool.function.name) || (settings.searchToolsEnabled && hasSearchApiKey(settings)))
       && (tool.function.name !== GENERATE_IMAGE_TOOL || imageGenerationProblem(settings) === null)
+      && (tool.function.name !== GENERATE_VIDEO_TOOL || videoGenerationProblem(settings) === null)
       && !(settings.offlineMode && isNetworkTool(tool.function.name, settings))
     )
   }
@@ -1187,7 +1195,7 @@ export class LlmService {
       const images = {
         acceptsImages: this.acceptsImages(settings, request.provider, request.model, info),
         showsToolImages: this.showsToolImages(settings, request.provider, request.model, info),
-        imageIds: tools.some((tool) => tool.function.name === GENERATE_IMAGE_TOOL)
+        imageIds: tools.some((tool) => tool.function.name === GENERATE_IMAGE_TOOL || tool.function.name === GENERATE_VIDEO_TOOL)
       }
 
       const messages = this.buildHistory(request, settings, images)

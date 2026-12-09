@@ -55,6 +55,41 @@ export interface ImageGenerationSettings {
   model: string
 }
 
+/** What a video model takes, from OpenRouter's video model listing; fields it doesn't list are left out. */
+export interface VideoModelInfo {
+  id: string
+  /** Display name, e.g. "Black Forest Labs: FLUX 3.1 Video". */
+  name?: string
+  /** Clip lengths it makes, in seconds. */
+  durations?: number[]
+  aspectRatios?: string[]
+  /** e.g. 720p, 1080p, 4K. */
+  resolutions?: string[]
+  /** e.g. low, high (FLUX). */
+  qualities?: string[]
+  /** Which frames it can start (and end) a clip from. */
+  frameImages?: Array<'first_frame' | 'last_frame'>
+  /** Whether it can make sound with the clip. */
+  audio?: boolean
+}
+
+export interface VideoGenerationSettings {
+  /** Offers the generate_video tool to the chat model. Uses the OpenRouter API key. */
+  enabled: boolean
+  /** OpenRouter video model id, e.g. black-forest-labs/flux-3-1-video. */
+  model: string
+  /** What the model was listed with when picked; null for a typed id. Shapes the tool's options. */
+  modelInfo: VideoModelInfo | null
+  /** Resolution asked for; '' leaves it to the model. Set here, not by the chat model, as it sets the price. */
+  resolution: string
+  /** Quality asked for, for models that have one; '' leaves it to the model. */
+  quality: string
+  /** Longest clip the chat model may ask for, in seconds. */
+  maxDuration: number
+  /** Asks for sound, for models that can make it. */
+  audio: boolean
+}
+
 // ─── Settings ────────────────────────────────────────────────────────────────
 
 /** Reasoning effort, lowest first (see REASONING_EFFORTS). 'none' is off. */
@@ -88,6 +123,7 @@ export interface Settings {
   customToolsSectionExpanded: boolean
   imagesSectionExpanded: boolean
   imageGeneration: ImageGenerationSettings
+  videoGeneration: VideoGenerationSettings
   mcpServers: McpServerConfig[]
 }
 
@@ -595,7 +631,8 @@ export interface ChatStorageInfo {
 export interface StoredImageInfo {
   blobId: string
   name: string
-  mimeType: ImageAttachmentMimeType
+  /** An image type, or a video type for a generated clip. */
+  mimeType: ImageAttachmentMimeType | 'video/mp4' | 'video/webm' | 'video/quicktime'
   bytes: number
   /** When the image was first sent. */
   firstSentAt: number
@@ -725,6 +762,8 @@ export interface RedLedgerAPI {
   listModels(provider: string): Promise<string[]>
   /** Image models the provider offers, for the generate_image model picker. */
   listImageModels(provider: ImageGenerationProvider): Promise<ImageModelInfo[]>
+  /** Video models OpenRouter offers that can start from a prompt, for the generate_video model picker. */
+  listVideoModels(): Promise<VideoModelInfo[]>
 
   // File history
   /** Replies in a chat whose workspace file changes can be undone. */
@@ -777,7 +816,7 @@ export interface RedLedgerAPI {
   // Drawings
   /** Ask where to save a drawing, then write it: SVG source as text, PNG as bytes. */
   saveDrawing(name: string, format: DrawingFormat, data: string | Uint8Array): Promise<DrawingSaveResult>
-  /** Ask where to save a stored image (a generated one), then write its bytes. */
+  /** Ask where to save a stored image or clip (a generated one), then write its bytes. */
   saveStoredImage(blobId: string, name: string): Promise<ImageSaveResult>
   /** Copy a stored image (PNG or JPEG) to the clipboard. */
   copyStoredImage(blobId: string): Promise<void>
