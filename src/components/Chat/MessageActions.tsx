@@ -165,7 +165,7 @@ export function MessageActionsBar({ actions, align, branch, cost }: MessageActio
   if (actions.length === 0 && !branch && !cost) return null
 
   return (
-    <div className={`message-actions-bar flex items-center gap-1 mt-0.5 ${align === 'right' ? 'flex-row-reverse' : ''} ${cost ? 'self-stretch' : ''}`}>
+    <div className={`message-actions-bar flex items-center gap-1 mt-0.5 ${align === 'right' ? 'flex-row-reverse' : ''} ${cost ? 'message-actions-bar-costed' : ''}`}>
       {branch && <BranchPager {...branch} />}
       {actions.length > 0 && (
         <div className="message-actions flex items-center gap-0.5">

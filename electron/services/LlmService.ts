@@ -10,7 +10,7 @@ import type {
   ToolDefinition
 } from '../lib/providers/base'
 import { TRUNCATED_REPLY_NOTICE } from '../lib/providers/base'
-import { createProvider } from '../lib/providers/registry'
+import { createProvider, getProviderDisplayName } from '../lib/providers/registry'
 import { describeError, log, type LogDetails } from '../lib/log'
 import { formatToolResultForModel, getToolDefinitions, getToolInfo, getToolParallel, type ToolLimit, type ToolRunOptions } from '../lib/tools/registry'
 import {
@@ -85,11 +85,24 @@ export function formatMessageTime(isoTimestamp: string | undefined, timeZone: st
   return `${parts.weekday}, ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (${offset})`
 }
 
-/** System prompt note that explains the <sent_at> tag on user messages. */
-function sentAtNote(timeZone: string): string {
-  return `Each user message begins with a <sent_at> tag: the user's local date and time when they sent it (time zone ${timeZone}). `
-    + 'Use it for anything that depends on the current date or time. Don\'t repeat the tag in your replies.'
+/**
+ * Request metadata that opens the system message: the model and provider
+ * serving the chat (so the model doesn't guess its identity from training
+ * data) and the time zone behind the <sent_at> tag on each user message.
+ * It holds no date and the model is locked after a chat's first message, so
+ * the system prompt stays cacheable.
+ */
+export function requestMetadata(model: string, provider: ProviderName, timeZone: string): string {
+  return [
+    '<request_metadata>',
+    `model: ${model}`,
+    `provider: ${getProviderDisplayName(provider) ?? provider}`,
+    'client: Red Ledger',
+    `time_zone: ${timeZone}`,
+    '</request_metadata>'
+  ].join('\n')
 }
+
 /** Whether a tool reaches the network: built-in web tools and tools from HTTP MCP servers. */
 function isNetworkTool(name: string, settings: Settings): boolean {
   if (NETWORK_TOOLS.has(name)) return true
@@ -1361,9 +1374,12 @@ export class LlmService {
     const summaryIndex = request.messages.map((msg) => msg.role).lastIndexOf('system')
     const summary = summaryIndex >= 0 ? request.messages[summaryIndex].content : null
 
-    // System message first. The note explaining <sent_at> names no date, so
-    // the system prompt stays identical turn to turn (providers cache it).
-    const systemParts = [this.getSystemPrompt(request.conversationId), sentAtNote(this.timeZone)]
+    // System message first, opened by the request metadata. It names no date,
+    // so the system prompt stays identical turn to turn (providers cache it).
+    const systemParts = [
+      requestMetadata(request.model, request.provider, this.timeZone),
+      this.getSystemPrompt(request.conversationId)
+    ].filter(Boolean)
     if (summary) systemParts.push(summaryNote(summary))
     const messages: LLMMessage[] = [{ role: 'system', content: systemParts.join('\n\n') }]
 

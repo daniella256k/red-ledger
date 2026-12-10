@@ -578,7 +578,7 @@ describe('LlmService system prompt', () => {
       )
     }
 
-    expect(seen.map((messages) => (messages[0].content as string).split('\n\n')[0])).toEqual([
+    expect(seen.map((messages) => (messages[0].content as string).split('\n\n')[1])).toEqual([
       'Committee B prompt',
       'Campaign A prompt'
     ])
@@ -900,14 +900,14 @@ describe('LlmService request format', () => {
     expect(formatMessageTime(undefined, 'UTC')).toBeNull()
   })
 
-  it('opens each user message with its send time and explains the tag once in the system prompt', async () => {
+  it('opens each user message with its send time and names the time zone in the request metadata', async () => {
     const seen = captureRequests()
     await run(chicagoService(), [{ role: 'user', content: 'hello', timestamp: '2026-10-22T14:41:05.000Z' }])
 
     const [system, user] = seen[0]
-    expect(system.content).toMatch(/^system\n\n/)
-    expect(system.content).toContain('<sent_at> tag')
-    expect(system.content).toContain('time zone America/Chicago')
+    expect(system.content).toMatch(/^<request_metadata>\n/)
+    expect(system.content).toMatch(/\n\nsystem$/)
+    expect(system.content).toContain('time_zone: America/Chicago\n</request_metadata>\n\nsystem')
     expect(system.content).not.toContain('2026')
     expect(user.content).toBe('<sent_at>Thursday, 2026-10-22 09:41 (UTC-05:00)</sent_at>\n\nhello')
   })
@@ -1014,6 +1014,21 @@ describe('LlmService compaction', () => {
     expect(rest.map((m) => m.role)).toEqual(['user'])
     expect(JSON.stringify(rest)).toContain('next question')
     expect(JSON.stringify(sent[0].messages)).not.toContain('first question')
+  })
+
+  it('tells the model which model and provider serve the chat', async () => {
+    const sent: Array<{ messages: LLMMessage[]; tools: unknown[] }> = []
+    const service = recordingProvider('ok', sent)
+
+    await service.orchestrateStream(
+      { conversationId: 'c1', model: 'gpt-test-1', provider: 'openai', messages: [{ role: 'user', content: 'hi', timestamp: 't' }] },
+      'stream-identity',
+      { send: () => {} },
+      async (tc) => tc
+    )
+
+    const [system] = sent[0].messages
+    expect(system.content).toContain('<request_metadata>\nmodel: gpt-test-1\nprovider: Recording\nclient: Red Ledger\n')
   })
 
   it('asks for a summary without tools and estimates the context left', async () => {

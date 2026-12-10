@@ -248,6 +248,15 @@
     @apply relative inline-flex max-w-[85%] flex-col items-start gap-2;
   }
 
+  /* A reply and its action bar: as wide as the reply, at most 85% of the chat. */
+  .assistant-reply-column {
+    @apply inline-flex max-w-[85%] flex-col items-start gap-2;
+  }
+
+  .assistant-reply-column > .assistant-message-shell {
+    max-width: 100%;
+  }
+
   .assistant-message-shell .message-bubble.assistant,
   .assistant-message-shell .tool-burst {
     max-width: 100%;
@@ -796,6 +805,13 @@
 
 [data-panel-group-direction="horizontal"] > [data-panel-resize-handle-id] {
   @apply w-1 bg-weathered hover:bg-rca-red/30 transition-colors;
+}
+
+/* A reply's bar with a cost is as wide as the reply (see
+   .assistant-reply-column), so the cost sits under the reply's right edge,
+   following it when the reply is collapsed. */
+.message-actions-bar-costed {
+  align-self: stretch;
 }
 
 /* A reply's cost: at the far end of its action bar, shown with the buttons. */

@@ -26,6 +26,10 @@ export function createProvider(name: ProviderName, settings: ProviderSettings): 
   return entry.factory(settings)
 }
 
+export function getProviderDisplayName(name: ProviderName): string | undefined {
+  return providers.get(name)?.displayName
+}
+
 export function listProviders(): ProviderEntry[] {
   return [...providers.values()]
 }
