@@ -1,6 +1,7 @@
-import { app, BrowserWindow, session, type Session } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { readFile } from 'fs/promises'
 import { join } from 'path'
+import { blockNavigation, offlineSession } from './offlineSession'
 import { MAX_MERMAID_CHARS, type MermaidSyntaxError } from '../../src/lib/mermaidDrawing'
 
 /**
@@ -24,23 +25,6 @@ export type MermaidRenderResult =
   | { ok: false; syntaxError: MermaidSyntaxError }
 
 let scriptPromise: Promise<string> | null = null
-let renderSession: Session | null = null
-
-/**
- * The render windows' own in-memory session, which refuses every request but
- * the page itself: belt and braces on top of Mermaid's strict mode, and kept
- * apart from the app's default session and its request handlers.
- */
-function offlineSession(): Session {
-  if (!renderSession) {
-    renderSession = session.fromPartition('red-ledger-mermaid', { cache: false })
-    renderSession.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: !details.url.startsWith('data:') })
-    })
-    renderSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
-  }
-  return renderSession
-}
 
 /** Mermaid's source, read once and kept. A failed read is retried next time. */
 function loadMermaidScript(): Promise<string> {
@@ -122,8 +106,7 @@ export async function renderMermaid(source: string): Promise<MermaidRenderResult
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     // Nothing in the page may load or navigate anywhere.
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    win.webContents.on('will-navigate', (event) => event.preventDefault())
+    blockNavigation(win.webContents)
     await win.loadURL('data:text/html;charset=utf-8,<!doctype html><meta charset="utf-8"><title>render</title><body></body>')
 
     const timeout = new Promise<never>((_, reject) => {

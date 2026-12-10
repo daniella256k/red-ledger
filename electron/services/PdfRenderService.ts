@@ -3,6 +3,7 @@ import { Marked } from 'marked'
 import temmlCss from 'temml/dist/Temml-Local.css?raw'
 import { mathExtension } from '../../src/lib/markdownMath'
 import { fenceLanguage, highlightCode } from '../../src/lib/codeHighlight'
+import { blockNavigation, offlineSession } from './offlineSession'
 
 interface RenderMarkdownPdfOptions {
   title?: string
@@ -17,14 +18,31 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
+/** Link targets a PDF may carry: web and mail only, never file: or javascript:. */
+const PDF_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
+
+export function isPdfLinkAllowed(href: string): boolean {
+  try {
+    return PDF_LINK_PROTOCOLS.has(new URL(href).protocol)
+  } catch {
+    // Relative or malformed: there is nothing for it to point at in a PDF.
+    return false
+  }
+}
+
 // Raw HTML in the Markdown is dropped; LaTeX math renders as MathML and code
 // is highlighted, as in the chat. The highlighter escapes the code itself.
+// A link to anywhere else than the web or mail keeps only its text.
 const pdfMarked = new Marked(
   {
     gfm: true,
     breaks: true,
     renderer: {
       html: () => '',
+      link({ href, tokens }) {
+        if (isPdfLinkAllowed(href)) return false
+        return this.parser.parseInline(tokens)
+      },
       code({ text, lang }) {
         const language = fenceLanguage(lang)
         const codeClass = language?.classToken ? ` class="language-${language.classToken}"` : ''
@@ -169,18 +187,24 @@ export async function renderMarkdownToPdf(
   const markdownHtml = markdownToPdfHtml(markdown)
   const documentHtml = buildDocumentHtml(markdownHtml, title)
 
+  // The page needs no script, no network and no navigation. Raw HTML is
+  // already dropped above; these guard the window should any ever get in.
   const renderWindow = new BrowserWindow({
     show: false,
     width: 816,
     height: 1056,
     webPreferences: {
+      session: offlineSession(),
+      javascript: false,
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      spellcheck: false
     }
   })
 
   try {
+    blockNavigation(renderWindow.webContents)
     const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(documentHtml)}`
     await renderWindow.loadURL(dataUrl)
     return await renderWindow.webContents.printToPDF({

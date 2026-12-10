@@ -2,16 +2,45 @@ import { describe, expect, it, vi } from 'vitest'
 
 const loadedUrls: string[] = []
 
+// What the last render window was made with, and what happened to it in order.
+const win = vi.hoisted(() => ({
+  options: null as null | { webPreferences?: Record<string, unknown> },
+  events: [] as string[],
+  openHandler: null as null | ((details: { url: string }) => unknown),
+  listeners: new Map<string, (event: { preventDefault(): void }) => void>(),
+  session: { webRequest: { onBeforeRequest() {} }, setPermissionRequestHandler() {} },
+  partitions: [] as string[]
+}))
+
 vi.mock('electron', () => ({
+  session: {
+    fromPartition: (partition: string) => { win.partitions.push(partition); return win.session }
+  },
   BrowserWindow: class {
-    webContents = { printToPDF: async () => Buffer.from('pdf') }
-    async loadURL(url: string) { loadedUrls.push(url) }
+    constructor(options: typeof win.options) {
+      win.options = options
+      win.events = []
+      win.openHandler = null
+      win.listeners.clear()
+    }
+    webContents = {
+      printToPDF: async () => { win.events.push('print'); return Buffer.from('pdf') },
+      setWindowOpenHandler: (handler: (details: { url: string }) => unknown) => {
+        win.events.push('open-handler')
+        win.openHandler = handler
+      },
+      on: (name: string, listener: (event: { preventDefault(): void }) => void) => {
+        win.events.push(`on:${name}`)
+        win.listeners.set(name, listener)
+      }
+    }
+    async loadURL(url: string) { win.events.push('load'); loadedUrls.push(url) }
     isDestroyed() { return false }
     destroy() {}
   }
 }))
 
-const { renderMarkdownToPdf } = await import('../PdfRenderService')
+const { isPdfLinkAllowed, renderMarkdownToPdf } = await import('../PdfRenderService')
 
 async function renderedBody(markdown: string): Promise<string> {
   loadedUrls.length = 0
@@ -122,5 +151,63 @@ describe('renderMarkdownToPdf', () => {
     expect(body).not.toMatch(/<img|<script|<\/code><\/pre><script/)
     expect(body).toContain('&lt;/code&gt;&lt;/pre&gt;&lt;script&gt;')
     expect(body).toMatch(/<code class="language-[a-z0-9+#-]+">/)
+  })
+})
+
+describe('render window lockdown', () => {
+  it('renders with script off, in the offline session', async () => {
+    await renderMarkdownToPdf('x', { title: 'Test' })
+    const prefs = win.options?.webPreferences ?? {}
+    expect(prefs.javascript).toBe(false)
+    expect(prefs.session).toBe(win.session)
+    expect(win.partitions).toEqual(['red-ledger-offline'])
+    expect(prefs).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false })
+  })
+
+  it('blocks navigation and new windows before the page loads', async () => {
+    await renderMarkdownToPdf('x', { title: 'Test' })
+    const load = win.events.indexOf('load')
+    expect(win.events.indexOf('open-handler')).toBeGreaterThanOrEqual(0)
+    expect(win.events.indexOf('open-handler')).toBeLessThan(load)
+    expect(win.events.indexOf('on:will-navigate')).toBeGreaterThanOrEqual(0)
+    expect(win.events.indexOf('on:will-navigate')).toBeLessThan(load)
+
+    expect(win.openHandler?.({ url: 'http://192.168.0.1/' })).toEqual({ action: 'deny' })
+    const event = { preventDefault: vi.fn() }
+    // A meta refresh navigates even under the page's CSP.
+    win.listeners.get('will-navigate')?.(event)
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+  })
+})
+
+describe('PDF links', () => {
+  it('allows only web and mail targets', () => {
+    for (const href of ['https://example.com/a?b=1', 'http://example.com', 'mailto:a@example.com', 'HTTPS://EXAMPLE.COM']) {
+      expect(isPdfLinkAllowed(href), href).toBe(true)
+    }
+    for (const href of [
+      'file:///C:/Users/me/secret.txt', 'javascript:fetch(1)', 'JaVaScRiPt:alert(1)', ' javascript:alert(1)',
+      'java\tscript:alert(1)', 'data:text/html,<script>', 'vbscript:x', 'ftp://host/x', 'smb://host/share',
+      'docs/report.md', '#heading', '//example.com/x', ''
+    ]) {
+      expect(isPdfLinkAllowed(href), href).toBe(false)
+    }
+  })
+
+  it('keeps web and mail links and turns the rest into plain text', async () => {
+    const body = await renderedBody([
+      '[web](https://example.com/x) [mail](mailto:a@example.com) <https://example.com/auto>',
+      '[local **file**](file:///C:/Users/me/secret.txt) [js](javascript:fetch(1)) [rel](docs/x.md)',
+      '<file:///C:/Users/me/secret.txt>'
+    ].join('\n\n'))
+    expect(body).toContain('<a href="https://example.com/x">web</a>')
+    expect(body).toContain('<a href="mailto:a@example.com">mail</a>')
+    expect(body).toContain('<a href="https://example.com/auto">https://example.com/auto</a>')
+    expect(body).toContain('local <strong>file</strong>')
+    expect(body).toContain('local <strong>file</strong> js rel')
+    // An autolink's text is its address: it stays, as text only.
+    expect(body).toContain('<p>file:///C:/Users/me/secret.txt</p>')
+    expect(body).not.toMatch(/href="(?!https:|mailto:)/)
+    expect(body.match(/<a /g)).toHaveLength(3)
   })
 })
