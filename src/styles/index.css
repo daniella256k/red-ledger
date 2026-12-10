@@ -682,6 +682,149 @@
   display: block;
 }
 
+/* A labeled block: the language sits in a header row, with the copy button. */
+.code-block-header {
+  @apply bg-neutral rounded-t-card;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  margin-top: 1.25rem;
+  padding: 0 2.5rem 0 1rem;
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-size: 11px;
+  color: var(--code-label);
+}
+
+.code-block-header + .code-copy-btn + pre {
+  margin-top: 0;
+  padding-top: 0.25rem;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.message-bubble.user .code-block-header {
+  @apply bg-base-100;
+}
+
+.prose > .code-block:first-child > .code-block-header {
+  margin-top: 0;
+}
+
+.code-lang {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Syntax highlighting (highlight.js token classes). Colors come from the app's
+   palette; each is at least 5:1 against the code background in its theme. */
+:root,
+[data-theme='red-ledger'] {
+  --code-label: #6B655C;
+  --code-keyword: #B3141B;
+  --code-string: #4A6622;
+  --code-number: #8B4513;
+  --code-title: #2F5D73;
+  --code-attr: #76407F;
+  --code-comment: #6B655C;
+  --code-meta: #5B6770;
+  --code-addition-bg: rgb(74 102 34 / 0.12);
+  --code-deletion-bg: rgb(179 20 27 / 0.1);
+}
+
+[data-theme='red-ledger-dark'] {
+  --code-label: #A3968C;
+  --code-keyword: #EE7E7E;
+  --code-string: #A9C27E;
+  --code-number: #D9AA7E;
+  --code-title: #8AB7C7;
+  --code-attr: #CFA6D9;
+  --code-comment: #A3968C;
+  --code-meta: #A7B4BB;
+  --code-addition-bg: rgb(169 194 126 / 0.14);
+  --code-deletion-bg: rgb(238 126 126 / 0.14);
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-template-tag,
+.hljs-name {
+  color: var(--code-keyword);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-symbol,
+.hljs-char {
+  color: var(--code-string);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-bullet {
+  color: var(--code-number);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-built_in,
+.hljs-type,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--code-title);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--code-attr);
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--code-comment);
+  font-style: italic;
+}
+
+.hljs-meta {
+  color: var(--code-meta);
+}
+
+.hljs-meta .hljs-keyword {
+  color: var(--code-keyword);
+}
+
+.hljs-meta .hljs-string {
+  color: var(--code-string);
+}
+
+.hljs-addition {
+  color: var(--code-string);
+  background-color: var(--code-addition-bg);
+}
+
+.hljs-deletion {
+  color: var(--code-keyword);
+  background-color: var(--code-deletion-bg);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
+}
+
+.hljs-link {
+  text-decoration: underline;
+}
+
 /* LaTeX math (Temml MathML). It inherits the text color, so it follows the theme. */
 .math-display {
   display: block;

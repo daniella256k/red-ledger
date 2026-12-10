@@ -11,7 +11,7 @@ describe('splitFencedCode', () => {
     const text = 'Try this:\n\n```ts\nconst a = 1\n\nconst b = 2\n```\n\nThen run it.'
     expect(splitFencedCode(text)).toEqual([
       { kind: 'text', text: 'Try this:' },
-      { kind: 'code', text: 'const a = 1\n\nconst b = 2' },
+      { kind: 'code', text: 'const a = 1\n\nconst b = 2', lang: 'ts' },
       { kind: 'text', text: 'Then run it.' }
     ])
   })

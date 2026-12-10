@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron'
 import { Marked } from 'marked'
 import temmlCss from 'temml/dist/Temml-Local.css?raw'
 import { mathExtension } from '../../src/lib/markdownMath'
+import { fenceLanguage, highlightCode } from '../../src/lib/codeHighlight'
 
 interface RenderMarkdownPdfOptions {
   title?: string
@@ -16,11 +17,38 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
-// Raw HTML in the Markdown is dropped; LaTeX math renders as MathML, as in the chat.
+// Raw HTML in the Markdown is dropped; LaTeX math renders as MathML and code
+// is highlighted, as in the chat. The highlighter escapes the code itself.
 const pdfMarked = new Marked(
-  { gfm: true, breaks: true, renderer: { html: () => '' } },
+  {
+    gfm: true,
+    breaks: true,
+    renderer: {
+      html: () => '',
+      code({ text, lang }) {
+        const language = fenceLanguage(lang)
+        const codeClass = language?.classToken ? ` class="language-${language.classToken}"` : ''
+        return `<pre><code${codeClass}>${highlightCode(text, language?.grammar)}</code></pre>\n`
+      }
+    }
+  },
   mathExtension
 )
+
+// The chat's light-theme token colors (src/styles/index.css).
+const CODE_CSS = `
+    .hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-template-tag, .hljs-name, .hljs-meta .hljs-keyword { color: #B3141B; }
+    .hljs-string, .hljs-regexp, .hljs-symbol, .hljs-char, .hljs-meta .hljs-string { color: #4A6622; }
+    .hljs-number, .hljs-literal, .hljs-bullet { color: #8B4513; }
+    .hljs-title, .hljs-section, .hljs-built_in, .hljs-type, .hljs-selector-id, .hljs-selector-class { color: #2F5D73; }
+    .hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .hljs-template-variable, .hljs-selector-attr, .hljs-selector-pseudo { color: #76407F; }
+    .hljs-comment, .hljs-quote { color: #6B655C; font-style: italic; }
+    .hljs-meta { color: #5B6770; }
+    .hljs-addition { color: #4A6622; background: #E8EEDD; }
+    .hljs-deletion { color: #B3141B; background: #F7E2E0; }
+    .hljs-emphasis { font-style: italic; }
+    .hljs-strong { font-weight: 700; }
+`
 
 // The page's CSP allows no font loads, so Temml's one font (script letters,
 // \mathscr) is left out; the system math font covers the rest.
@@ -121,6 +149,7 @@ function buildDocumentHtml(contentHtml: string, title: string): string {
       text-decoration: none;
     }
 ${MATH_CSS}
+${CODE_CSS}
   </style>
 </head>
 <body>

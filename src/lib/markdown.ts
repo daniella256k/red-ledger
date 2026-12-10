@@ -1,7 +1,8 @@
 import { marked } from 'marked'
-import DOMPurify from 'dompurify'
+import DOMPurify, { type DOMPurify as DOMPurifyInstance } from 'dompurify'
 import type { MouseEvent } from 'react'
 import { mathExtension } from './markdownMath'
+import { fenceLanguage, highlightCode } from './codeHighlight'
 
 // Lucide's Copy and Check icons as markup, since code blocks are rendered from an
 // HTML string. CSS shows one at a time based on the button's data-copied flag.
@@ -9,29 +10,41 @@ const ICON_ATTRS = 'xmlns="http://www.w3.org/2000/svg" width="13" height="13" vi
 const COPY_ICON = `<svg class="code-copy-icon" ${ICON_ATTRS}><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`
 const CHECK_ICON = `<svg class="code-copied-icon" ${ICON_ATTRS}><path d="M20 6 9 17l-5-5"/></svg>`
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
-/** A code block with a copy button; `copyCodeOnClick` on an ancestor handles the button. */
-export function codeBlockHtml(code: string): string {
-  return '<div class="code-block">'
+/**
+ * A code block with a copy button; `copyCodeOnClick` on an ancestor handles the
+ * button. `info` is the fence's info string: a known language is highlighted,
+ * and any language shows as a label. `streaming` marks a block whose closing
+ * fence has not arrived yet in a reply still streaming in.
+ */
+export function codeBlockHtml(code: string, info?: string, streaming = false): string {
+  const lang = fenceLanguage(info)
+  const header = lang ? `<div class="code-block-header"><span class="code-lang">${lang.label}</span></div>` : ''
+  const codeClass = lang?.classToken ? ` class="language-${lang.classToken}"` : ''
+  return `<div class="code-block${lang ? ' has-lang' : ''}">`
+    + header
     + `<button type="button" class="code-copy-btn" title="Copy code" aria-label="Copy code">${COPY_ICON}${CHECK_ICON}</button>`
-    + `<pre><code>${escapeHtml(code)}</code></pre>`
+    + `<pre><code${codeClass}>${highlightCode(code, lang?.grammar, streaming)}</code></pre>`
     + '</div>'
 }
+
+/** Whether a fenced code token's raw source ends with its closing fence. */
+function fenceIsClosed(raw: string): boolean {
+  const fence = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1]
+  if (!fence) return true // an indented block has no fence to wait for
+  const closing = new RegExp(`\\n {0,3}${fence[0]}{${fence.length},}[ \\t]*\\n*$`)
+  return closing.test(raw)
+}
+
+/** Set while renderMarkdown parses a reply that is still streaming in. */
+let parsingStreamingReply = false
 
 // GFM + line breaks; every code block gets a copy button.
 marked.use({
   gfm: true,
   breaks: true,
   renderer: {
-    code({ text }) {
-      return codeBlockHtml(text)
+    code({ text, lang, raw }) {
+      return codeBlockHtml(text, lang, parsingStreamingReply && !fenceIsClosed(raw))
     }
   }
 })
@@ -48,14 +61,67 @@ const SANITIZE_CONFIG = {
   ADD_ATTR: (attr: string, tag: string) => tag === 'mo' && attr === 'form'
 }
 
+// Inside a code block's <pre><code>, only what the highlighter writes is kept:
+// <span> elements whose classes are highlight.js token names. Any other element
+// becomes its text, and every other attribute or class goes. The code itself
+// is escaped before it gets here; this is the second line of defense.
+const CODE_CLASS = /^language-[a-z0-9+#-]+$/
+const TOKEN_CLASS = /^(?:hljs-[a-z0-9_-]+|[a-z]+_+|language-[a-z0-9+#-]+)$/
+
+function inCodeBlock(node: Element): boolean {
+  return !!node.parentElement?.closest('pre > code')
+}
+
+function keepOnlyClasses(node: Element, allowed: RegExp): void {
+  const classes = (node.getAttribute('class') ?? '').split(/\s+/).filter((c) => allowed.test(c))
+  for (const name of node.getAttributeNames()) node.removeAttribute(name)
+  if (classes.length > 0) node.setAttribute('class', classes.join(' '))
+}
+
+let purifier: DOMPurifyInstance | undefined
+
+/** A DOMPurify instance of its own, so its hooks touch no other sanitizing. */
+function markdownPurifier(): DOMPurifyInstance {
+  if (purifier) return purifier
+  purifier = DOMPurify(window)
+  purifier.addHook('uponSanitizeElement', (node, data) => {
+    if (!(node instanceof Element) || data.tagName === 'span' || !inCodeBlock(node)) return
+    node.replaceWith(node.ownerDocument.createTextNode(node.textContent ?? ''))
+  })
+  purifier.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') keepOnlyClasses(node, CODE_CLASS)
+    else if (node.tagName === 'SPAN' && inCodeBlock(node)) keepOnlyClasses(node, TOKEN_CLASS)
+  })
+  return purifier
+}
+
+export interface RenderOptions {
+  /** The text is a reply still streaming in: its last, unclosed code block is highlighted lazily. */
+  streaming?: boolean
+}
+
 /** Markdown to sanitized HTML. */
-export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text) as string, SANITIZE_CONFIG)
+export function renderMarkdown(text: string, options: RenderOptions = {}): string {
+  parsingStreamingReply = options.streaming ?? false
+  let html: string
+  try {
+    html = marked.parse(text) as string
+  } finally {
+    parsingStreamingReply = false
+  }
+  return markdownPurifier().sanitize(html, SANITIZE_CONFIG)
+}
+
+/** A code block on its own (a user message's), sanitized like rendered Markdown. */
+export function renderCodeBlock(code: string, info?: string): string {
+  return markdownPurifier().sanitize(codeBlockHtml(code, info), SANITIZE_CONFIG)
 }
 
 export interface TextPart {
   kind: 'text' | 'code'
   text: string
+  /** A code part's fence info string, if it has one. */
+  lang?: string
 }
 
 /**
@@ -76,7 +142,7 @@ export function splitFencedCode(text: string): TextPart[] {
   for (const token of marked.lexer(text)) {
     if (token.type === 'code' && token.codeBlockStyle !== 'indented') {
       flushProse()
-      parts.push({ kind: 'code', text: token.text })
+      parts.push(token.lang ? { kind: 'code', text: token.text, lang: token.lang } : { kind: 'code', text: token.text })
     } else {
       prose += token.raw
     }

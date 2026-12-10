@@ -10,7 +10,7 @@ import { generatedImageOf, type GeneratedImage } from '@/lib/toolImages'
 import { generatedVideoOf, type GeneratedVideo } from '@/lib/toolVideos'
 import { VideoFigure } from './VideoFigure'
 import { burstSummaryText, groupToolRuns } from '@/lib/toolDisplay'
-import { codeBlockHtml, copyCodeOnClick, renderMarkdown, splitFencedCode } from '@/lib/markdown'
+import { copyCodeOnClick, renderCodeBlock, renderMarkdown, splitFencedCode } from '@/lib/markdown'
 import {
   MessageActionsBar,
   useCopyAction,
@@ -94,11 +94,14 @@ function AttachmentImage({ image }: { image: ImageAttachment }) {
  *
  * Backward-compatible: tool calls without `contentOffset` are grouped at the top.
  */
-function buildSegments(content: string, toolCalls: ToolCall[]): Segment[] {
+function buildSegments(content: string, toolCalls: ToolCall[], streaming: boolean): Segment[] {
+  // While a reply streams, only its last text can hold an unclosed code block.
+  const renderLast = (text: string) => renderMarkdown(text, { streaming })
+
   if (toolCalls.length === 0) {
     // No tool calls — just one text block
     if (!content) return []
-    const html = renderMarkdown(content)
+    const html = renderLast(content)
     return [{ kind: 'text', text: content, html }]
   }
 
@@ -110,7 +113,7 @@ function buildSegments(content: string, toolCalls: ToolCall[]): Segment[] {
   if (withOffset.length === 0) {
     const segments: Segment[] = legacy.map((tc) => ({ kind: 'tool', toolCall: tc }))
     if (content) {
-      const html = renderMarkdown(content)
+      const html = renderLast(content)
       segments.push({ kind: 'text', text: content, html })
     }
     return segments
@@ -145,7 +148,7 @@ function buildSegments(content: string, toolCalls: ToolCall[]): Segment[] {
   if (cursor < content.length) {
     const slice = content.slice(cursor)
     if (slice.trim()) {
-      const html = renderMarkdown(slice)
+      const html = renderLast(slice)
       segments.push({ kind: 'text', text: slice, html })
     }
   }
@@ -217,8 +220,8 @@ export function MessageBubble({
   }, [message.attachments, message.content, message.role])
 
   const segments = useMemo(
-    () => groupSegments(buildSegments(message.content, toolCalls)),
-    [message.content, toolCalls]
+    () => groupSegments(buildSegments(message.content, toolCalls, !!isStreaming)),
+    [message.content, toolCalls, isStreaming]
   )
 
   const assistantCopyText = useMemo(() => {
@@ -453,7 +456,7 @@ export function MessageBubble({
                     <div
                       key={i}
                       className="prose prose-sm max-w-none"
-                      dangerouslySetInnerHTML={{ __html: codeBlockHtml(part.text) }}
+                      dangerouslySetInnerHTML={{ __html: renderCodeBlock(part.text, part.lang) }}
                     />
                   )
                   : <pre key={i} className="whitespace-pre-wrap font-sans text-sm m-0">{part.text}</pre>))}

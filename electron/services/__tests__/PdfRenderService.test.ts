@@ -82,7 +82,8 @@ describe('renderMarkdownToPdf', () => {
     const body = await renderedBody('`$x$`\n\n```latex\n\\frac{a}{b}\n```')
     expect(body).not.toContain('<math')
     expect(body).toContain('<code>$x$</code>')
-    expect(body).toContain('\\frac{a}{b}')
+    expect(body).toContain('<code class="language-latex">')
+    expect(body.replace(/<[^>]+>/g, '')).toContain('\\frac{a}{b}')
   })
 
   it('shows invalid LaTeX escaped, with the error as a tooltip', async () => {
@@ -105,5 +106,21 @@ describe('renderMarkdownToPdf', () => {
     expect(html).toContain('math.tml-display')
     expect(html).toContain('.math-error')
     expect(html).not.toContain('@font-face')
+  })
+
+  it('highlights fenced code with the chat\'s token colors', async () => {
+    const body = await renderedBody('```py\ndef f(x):\n    return x\n```\n\n```\nplain <b>\n```')
+    expect(body).toContain('<pre><code class="language-py"><span class="hljs-keyword">def</span>')
+    expect(body).toContain('<pre><code>plain &lt;b&gt;</code></pre>')
+    loadedUrls.length = 0
+    await renderMarkdownToPdf('x', { title: 'Test' })
+    expect(decodeURIComponent(loadedUrls[0])).toContain('.hljs-keyword')
+  })
+
+  it('escapes hostile code and fence languages, since the PDF page has no sanitizer', async () => {
+    const body = await renderedBody('```"><img/src=x/onerror=alert(1)>\n</code></pre><script>alert(1)</script>\n```\n\n```js\n<img src=x onerror=alert(2)>\n```')
+    expect(body).not.toMatch(/<img|<script|<\/code><\/pre><script/)
+    expect(body).toContain('&lt;/code&gt;&lt;/pre&gt;&lt;script&gt;')
+    expect(body).toMatch(/<code class="language-[a-z0-9+#-]+">/)
   })
 })
