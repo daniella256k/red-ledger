@@ -8,6 +8,7 @@ import type {
   OAuthTokens
 } from '@modelcontextprotocol/sdk/shared/auth.js'
 import type { McpServerConfig } from '../../src/types'
+import { describeError, log } from '../lib/log'
 
 /**
  * OAuth sign-in for remote MCP servers, without Electron imports:
@@ -127,7 +128,7 @@ export function createFileAuthStore(path: string, getCodec: () => McpAuthCodec):
         }
       }
     } catch (err) {
-      console.warn('[mcp] Could not read saved sign-ins; starting fresh:', err)
+      log.warn('mcp', 'Could not read saved sign-ins; starting fresh', describeError(err))
     }
     return records
   }

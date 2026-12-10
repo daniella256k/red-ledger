@@ -6,6 +6,7 @@ import {
   type BackgroundTaskName,
   type SerializedError
 } from './backgroundTasks'
+import { receiveForwardedLog } from '../lib/log'
 import { PathJailError } from '../services/pathJail'
 import { DocumentExtractionError } from '../services/DocumentTextService'
 import { AttachmentError } from '../services/AttachmentService'
@@ -122,7 +123,7 @@ class LaneRunner {
   private pending = new Map<number, Pending>()
   private nextId = 1
 
-  constructor(private readonly factory: ChannelFactory) {}
+  constructor(private readonly lane: Lane, private readonly factory: ChannelFactory) {}
 
   run(task: BackgroundTaskName, payload: unknown): Promise<unknown> {
     const id = this.nextId++
@@ -173,6 +174,11 @@ class LaneRunner {
     if (this.channel) return this.channel
     const channel = this.factory()
     channel.onMessage((raw) => {
+      // The runner's log entries (taskWorker.ts forwards them): written by the main process.
+      if (raw && typeof raw === 'object' && 'log' in raw) {
+        receiveForwardedLog((raw as { log: unknown }).log, `${this.lane} runner`)
+        return
+      }
       const message = raw as TaskResponse
       const entry = this.pending.get(message?.id)
       if (!entry) return
@@ -221,7 +227,7 @@ export async function runInBackground<T extends BackgroundTaskName>(
   }
   let runner = lanes.get(lane)
   if (!runner) {
-    runner = new LaneRunner(factory)
+    runner = new LaneRunner(lane, factory)
     lanes.set(lane, runner)
   }
   return runner.run(task, payload) as Promise<BackgroundResult<T>>

@@ -333,4 +333,17 @@ describe('prompt caching', () => {
     const usage = silent.chunks.find((c) => c.type === 'usage')
     expect(usage && 'usage' in usage ? usage.usage : null).not.toHaveProperty('cachedTokens')
   })
+
+  it('reads the request cost from the usage report, when the server sends one', async () => {
+    const reported = await stream(new OpenRouterProvider('key'), [STOP, USAGE({ prompt_tokens: 5000, completion_tokens: 20, cost: 0.0123 })])
+    expect(reported.chunks).toContainEqual(expect.objectContaining({ type: 'usage', usage: expect.objectContaining({ cost: 0.0123 }) }))
+
+    // OpenAI and local servers send none; a damaged value is left out rather than shown.
+    for (const cost of [undefined, 'free', -1, Number.NaN]) {
+      vi.restoreAllMocks()
+      const silent = await stream(new OpenAIProvider('key', 'http://localhost:8080/v1'), [STOP, USAGE({ prompt_tokens: 900, completion_tokens: 5, cost })])
+      const usage = silent.chunks.find((c) => c.type === 'usage')
+      expect(usage && 'usage' in usage ? usage.usage : null).not.toHaveProperty('cost')
+    }
+  })
 })

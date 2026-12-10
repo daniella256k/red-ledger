@@ -5,6 +5,7 @@ import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import type Database from 'better-sqlite3'
 import { resolveWorkspacePath } from './pathJail'
 import type { FileUndoResult } from '../../src/types'
+import { describeError, log } from '../lib/log'
 
 /**
  * File history: what workspace files looked like before a reply changed them,
@@ -194,7 +195,7 @@ export class FileHistoryStore {
         result.undone.push(row.relative_path)
         settled.push(row)
       } catch (err) {
-        console.warn(`[FileHistory] Could not undo ${row.relative_path}:`, err)
+        log.warn('FileHistory', `Could not undo ${row.relative_path}`, describeError(err))
         result.failed.push(row.relative_path)
       }
     }

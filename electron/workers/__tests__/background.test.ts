@@ -6,6 +6,8 @@ import { runInBackground, stopBackgroundWorkers, useBackgroundRunners, type Task
 import { backgroundTasks, serializeError } from '../backgroundTasks'
 import { PathJailError } from '../../services/pathJail'
 import { DocumentExtractionError } from '../../services/DocumentTextService'
+import { flushLog, initLog, resetLogForTests } from '../../lib/log'
+import { readFileSync } from 'fs'
 
 /**
  * A stand-in for a task runner (thread or process) that runs tasks the way
@@ -40,6 +42,9 @@ class FakeChannel implements TaskChannel {
   onMessage(listener: (message: unknown) => void) { this.messageListener = listener }
   onExit(listener: (reason: Error) => void) { this.exitListener = listener }
   stop() { this.stopped = true }
+
+  /** A message from the runner that answers no task (a log entry). */
+  emit(message: unknown) { this.messageListener(message) }
 
   /** As if the thread or process died on its own. */
   crash() { this.exitListener(new Error('The background worker stopped unexpectedly.')) }
@@ -165,5 +170,26 @@ describe('background tasks', () => {
     stopBackgroundWorkers()
     await expect(waiting).rejects.toThrow(/closing/)
     expect(FakeChannel.started[0].stopped).toBe(true)
+  })
+})
+
+describe('runner log entries', () => {
+  it('writes what a runner forwards to the main process log, without answering a task', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rl-background-log-'))
+    const path = join(dir, 'app.log')
+    try {
+      initLog(path)
+      useFakeRunners()
+      const root = workspace({ 'a.txt': 'hello' })
+      dirs.push(root)
+      await runInBackground('grep', { workspaceRoot: root, options: { pattern: 'hello' } })
+      const channel = FakeChannel.started.at(-1)!
+      channel.emit({ log: { level: 'warn', scope: 'DocumentTextService', message: 'Could not extract pdf text', details: { error: 'bad XRef' } } })
+      await flushLog()
+      expect(readFileSync(path, 'utf-8')).toMatch(/WARN {2}\[DocumentTextService\] Could not extract pdf text \| from="search runner" error="bad XRef"/)
+    } finally {
+      resetLogForTests()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

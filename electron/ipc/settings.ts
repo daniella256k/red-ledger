@@ -23,6 +23,14 @@ export function getCurrentSettings(): Settings {
   return service.getResolved()
 }
 
+/** Settings as entered, `${env:NAME}` key references included (for keeping them out of the log). */
+export function getEnteredSettings(): Settings {
+  if (!service) {
+    throw new Error('SettingsService not initialized')
+  }
+  return service.getCurrent()
+}
+
 export function registerSettingsHandlers(
   settingsPath: string,
   onSettingsChanged: (settings: Settings) => void

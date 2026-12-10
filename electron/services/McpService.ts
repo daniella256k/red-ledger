@@ -33,6 +33,7 @@ import {
 } from './mcpOAuth'
 import type { McpServerConfig, McpServerStatus, McpSignInResult, Settings } from '../../src/types'
 import { APP_VERSION } from '../../src/lib/appInfo'
+import { log } from '../lib/log'
 
 /** Window handle the tool registry passes through to executors (BrowserWindow in production). */
 type ToolWindow = Parameters<ToolEntry['execute']>[1]['win']
@@ -319,6 +320,8 @@ function usesWorkspaceFolder(config: McpServerConfig): boolean {
 export class McpService {
   private deps: McpServiceDeps
   private connections = new Map<string, Connection>()
+  /** OAuth state and codes of sign-ins in progress, kept out of the log. */
+  private signInSecrets = new Set<string>()
   private order: string[] = []
   private configs = new Map<string, McpServerConfig>()
   private workspaceFolder: string | null = null
@@ -441,6 +444,7 @@ export class McpService {
     if (!resolved.url) return { ok: false, error: 'No URL set for this connection.' }
 
     const state = randomBytes(16).toString('hex')
+    this.signInSecrets.add(state)
     const previousRedirect = store.get(serverId)?.redirectUrl
     let callback: OAuthCallbackServer
     try {
@@ -451,11 +455,13 @@ export class McpService {
         timeoutMs: SIGN_IN_TIMEOUT_MS
       })
     } catch (err) {
+      this.signInSecrets.delete(state)
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
     this.signIns.set(serverId, callback)
     this.emitStatus()
 
+    let signInCode: string | undefined
     try {
       const provider = new McpOAuthProvider({
         serverId,
@@ -466,6 +472,8 @@ export class McpService {
       const options = { serverUrl: resolved.url, ...(resolved.oauth?.scope ? { scope: resolved.oauth.scope } : {}) }
       if (await auth(provider, options) === 'REDIRECT') {
         const code = await callback.code
+        signInCode = code
+        this.signInSecrets.add(code)
         await auth(provider, { ...options, authorizationCode: code })
       }
     } catch (err) {
@@ -474,12 +482,49 @@ export class McpService {
       return { ok: false, error: /^sign-in/i.test(message) ? message : `Sign-in failed: ${message}` }
     } finally {
       callback.close()
+      this.signInSecrets.delete(state)
+      if (signInCode) this.signInSecrets.delete(signInCode)
       if (this.signIns.get(serverId) === callback) this.signIns.delete(serverId)
       this.emitStatus()
     }
 
     await this.reconnect(serverId)
     return { ok: true }
+  }
+
+  /**
+   * Values to keep out of the log: each connection's environment and header
+   * values (with ${...} variables filled in), its OAuth client secret, the
+   * saved tokens, code verifiers and client secrets, and the state and code
+   * of a sign-in in progress.
+   */
+  logSecrets(): string[] {
+    const values: string[] = [...this.signInSecrets]
+    const addConfig = (config: McpServerConfig | null) => {
+      if (!config) return
+      for (const value of Object.values(config.env ?? {})) values.push(value)
+      for (const value of Object.values(config.headers ?? {})) values.push(value)
+      if (config.oauth?.clientSecret) values.push(config.oauth.clientSecret)
+    }
+    for (const connection of this.connections.values()) {
+      addConfig(connection.config)
+      addConfig(connection.resolved)
+    }
+    const store = this.deps.authStore
+    if (store) {
+      for (const id of store.ids()) {
+        const record = store.get(id)
+        if (!record) continue
+        const tokens = record.tokens as Record<string, unknown> | undefined
+        for (const field of ['access_token', 'refresh_token', 'id_token']) {
+          if (typeof tokens?.[field] === 'string') values.push(tokens[field] as string)
+        }
+        if (record.codeVerifier) values.push(record.codeVerifier)
+        const secret = (record.clientInformation as { client_secret?: unknown } | undefined)?.client_secret
+        if (typeof secret === 'string') values.push(secret)
+      }
+    }
+    return values
   }
 
   /** Stop waiting for the browser (the Cancel button). */
@@ -625,6 +670,7 @@ export class McpService {
       } else {
         connection.state = 'error'
         connection.error = describeConnectError(err, connection.resolved ?? config, connection.stderrTail)
+        log.error('mcp', `Could not connect to "${config.name}"`, { error: connection.error })
       }
       this.unregisterTools(connection)
       void this.closeTransport(connection)
@@ -694,6 +740,7 @@ export class McpService {
     connection.state = 'error'
     const lastStderr = connection.stderrTail.slice(-3).join('\n')
     connection.error = lastStderr ? `Connection closed.\n${lastStderr}` : 'Connection closed.'
+    log.warn('mcp', `Connection to "${connection.config.name}" closed`, { stderr: lastStderr || undefined })
     this.emitStatus()
   }
 
@@ -810,6 +857,7 @@ export class McpService {
         this.unregisterTools(connection)
         connection.state = 'needs_auth'
         connection.error = 'Your sign-in expired. Sign in again to use this server.'
+        log.warn('mcp', `Sign-in to "${connection.config.name}" expired`)
         this.emitStatus()
         throw new McpToolError('MCP_ERROR', `The "${connection.config.name}" connection needs the user to sign in again (Settings → Connections).`)
       }

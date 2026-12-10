@@ -683,7 +683,7 @@
 }
 
 .message-row:hover .message-actions,
-.message-actions:focus-within {
+.message-actions-bar:focus-within .message-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -796,4 +796,18 @@
 
 [data-panel-group-direction="horizontal"] > [data-panel-resize-handle-id] {
   @apply w-1 bg-weathered hover:bg-rca-red/30 transition-colors;
+}
+
+/* A reply's cost: at the far end of its action bar, shown with the buttons. */
+.message-cost {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--color-message-action) / 0.45);
+  cursor: default;
+  outline-offset: 1px;
 }

@@ -85,7 +85,8 @@ export const useTurnStore = create<TurnState>((set, get) => ({
       }
 
       case 'notice':
-        notify({ type: event.level, message: noticeText(event.conversationId, event.message) })
+        // The main process logged it already, with the chat's model.
+        notify({ type: event.level, message: noticeText(event.conversationId, event.message) }, { logged: true })
         break
 
       case 'conversation':

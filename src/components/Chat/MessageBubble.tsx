@@ -646,7 +646,12 @@ export function MessageBubble({
         )}
       </div>
 
-      <MessageActionsBar actions={actions} align={align} branch={isEditing ? undefined : branch} />
+      <MessageActionsBar
+        actions={actions}
+        align={align}
+        branch={isEditing ? undefined : branch}
+        cost={isStreaming ? undefined : message.cost}
+      />
     </div>
   )
 }

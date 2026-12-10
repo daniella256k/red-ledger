@@ -23,6 +23,7 @@ export {
   type GrepMatch,
   type GrepOptions
 } from './grep'
+import { describeError, log } from '../lib/log'
 
 /** Most entries the sidebar's file tree lists; list_files uses a smaller budget for the model. */
 export const FILE_TREE_MAX_ENTRIES = 10_000
@@ -118,7 +119,7 @@ export class WorkspaceService {
         try {
           this.history[step](fullPath)
         } catch (err) {
-          console.warn(`[WorkspaceService] Could not record file history for ${fullPath}:`, err)
+          log.warn('WorkspaceService', `Could not record file history for ${fullPath}`, describeError(err))
         }
       }
     }

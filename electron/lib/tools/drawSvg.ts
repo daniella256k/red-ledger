@@ -3,6 +3,7 @@ import { PathJailError } from '../../services/pathJail'
 import { optionalStringArg, requireObjectArgs, requireStringArg } from './args'
 import { DRAW_SVG_TOOL, MAX_SVG_CHARS, checkSvgSource, drawingTitle } from '../../../src/lib/svgDrawing'
 import { resultWithoutImage } from '../../../src/lib/toolImages'
+import { describeError, log } from '../log'
 
 /**
  * Shows an SVG drawing in the chat. Nothing is written to disk: the drawing
@@ -58,7 +59,7 @@ registerTool({
       const blobId = images.save(png.data, 'image/png')
       return { ...result, image: { blobId, mimeType: 'image/png' } }
     } catch (err) {
-      console.warn('[draw_svg] Could not render the drawing for the model:', err)
+      log.warn('draw_svg', 'Could not render the drawing for the model', describeError(err))
       return result
     }
   }

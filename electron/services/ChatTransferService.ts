@@ -2,12 +2,14 @@ import type {
   Attachment,
   Conversation,
   Message,
-  ProviderName
+  ProviderName,
+  ReplyCost
 } from '../../src/types'
 import type { ConversationService } from './ConversationService'
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, isProviderName } from '../../src/lib/providers'
 import { BLOB_ID_PATTERN, isImageMimeType } from '../../src/lib/attachments'
 import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
+import { parseReplyCost } from '../../src/lib/cost'
 import { sniffImageMimeType, toolResultImages } from '../../src/lib/toolImages'
 import { sniffVideoMimeType, toolResultVideo } from '../../src/lib/toolVideos'
 import { createHash } from 'crypto'
@@ -128,6 +130,7 @@ export class ChatTransferService {
         attachments: message.attachments,
         thinking: message.thinking,
         toolCalls: message.toolCalls,
+        ...(message.cost ? { cost: message.cost } : {}),
         parentId
       })
       if (message.id) importedIds.set(message.id, created.id)
@@ -298,6 +301,9 @@ function serializeXml(
     if (message.toolCalls) {
       lines.push(`      <toolCalls>${cdata(message.toolCalls)}</toolCalls>`)
     }
+    if (message.cost) {
+      lines.push(`      <cost>${cdata(JSON.stringify(message.cost))}</cost>`)
+    }
     if (message.attachments && message.attachments.length > 0) {
       lines.push('      <attachments>')
       for (const attachment of message.attachments) {
@@ -365,6 +371,8 @@ interface ParsedChat {
     content: string
     thinking?: string
     toolCalls?: string
+    /** What the reply cost (version 2 files from 1.11 on). */
+    cost?: ReplyCost
     attachments?: Attachment[]
     /** Images its tool calls made, checked against their blobId. */
     toolImages?: Array<{ data: Buffer; mimeType: string }>
@@ -426,6 +434,7 @@ function parseMessageNode(node: XmlNode): ParsedChat['messages'][number] {
   const content = textOf(findChild(node, 'content')) ?? ''
   const thinking = textOf(findChild(node, 'thinking'))
   const toolCalls = textOf(findChild(node, 'toolCalls'))
+  const cost = parseReplyCost(textOf(findChild(node, 'cost')))
 
   const attachmentsNode = findChild(node, 'attachments')
   const attachments = attachmentsNode
@@ -448,6 +457,7 @@ function parseMessageNode(node: XmlNode): ParsedChat['messages'][number] {
     ...(toolImages.length > 0 ? { toolImages } : {}),
     thinking: thinking && thinking.length > 0 ? thinking : undefined,
     toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
+    ...(cost ? { cost } : {}),
     attachments: attachments && attachments.length > 0 ? attachments : undefined
   }
 }

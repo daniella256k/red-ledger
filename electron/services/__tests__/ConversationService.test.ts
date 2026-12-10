@@ -134,7 +134,7 @@ describe('ConversationService message ordering and recency', () => {
     updateMessage.call(service, 'message-1', { content: 'after' })
 
     expect(transaction).toHaveBeenCalledTimes(1)
-    expect(updateRun).toHaveBeenCalledWith('after', null, null, 'message-1')
+    expect(updateRun).toHaveBeenCalledWith('after', null, null, null, 'message-1')
     expect(touchRun).toHaveBeenCalledWith(3_000, 'message-1')
     nowSpy.mockRestore()
   })

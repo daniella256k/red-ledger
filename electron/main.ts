@@ -1,8 +1,10 @@
-import { app, BrowserWindow, dialog, Menu, protocol, screen, shell, utilityProcess } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, Menu, protocol, screen, shell, utilityProcess } from 'electron'
 import { Worker } from 'node:worker_threads'
 import type { MenuItemConstructorOptions } from 'electron'
 import { dirname, join } from 'path'
 import { readFileSync } from 'fs'
+import { readFile } from 'fs/promises'
+import { release as osRelease } from 'os'
 import { COMMON_TEXT_EXTENSIONS, IMAGE_MIME_BY_EXTENSION } from './services/AttachmentService'
 import {
   channelFromWorker,
@@ -16,7 +18,7 @@ import { APP_NAME } from '../src/lib/appInfo'
 import { resolveSettingsPath, resolveDbPath } from './services/SettingsService'
 import { registerDbHandlers, getConversationService } from './ipc/db'
 import { registerContextHandlers, getContextService } from './ipc/context'
-import { registerSettingsHandlers, getCurrentSettings } from './ipc/settings'
+import { registerSettingsHandlers, getCurrentSettings, getEnteredSettings } from './ipc/settings'
 import { registerFsHandlers, getWorkspaceService } from './ipc/fs'
 import { registerLlmHandlers } from './ipc/llm'
 import { cancelAllTurns, cancelConversationTurn, registerTurnHandlers, shutdownTurns } from './ipc/turns'
@@ -34,6 +36,7 @@ import { assertObject } from './ipc/validate'
 import { ATTACHMENT_URL_SCHEME } from '../src/lib/attachments'
 import { blobResponse } from './services/blobResponse'
 import { fitWindowState, loadWindowState, saveWindowState } from './services/windowState'
+import { addLogSecretSource, cleanText, describeError, flushLog, flushLogSync, initLog, log, logEntry, logFilePath, type LogLevel } from './lib/log'
 
 // Development runs (electron-vite dev/preview) keep their own profile, so they
 // never open the real chat database or fill its caches with dev-server files.
@@ -41,6 +44,70 @@ import { fitWindowState, loadWindowState, saveWindowState } from './services/win
 if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
   app.setPath('userData', join(app.getPath('appData'), 'red-ledger-dev'))
 }
+
+// The portable .exe runs from a temporary unpacked copy, so its portable
+// folder is the resources folder beside the .exe itself.
+function getPortableDir(): string {
+  return process.env.PORTABLE_EXECUTABLE_DIR
+    ? join(process.env.PORTABLE_EXECUTABLE_DIR, 'resources')
+    : process.resourcesPath
+}
+
+// ─── Log file ────────────────────────────────────────────────────────────────
+
+// app.log sits next to settings.json and the chat database: the profile
+// folder (red-ledger, or red-ledger-dev for development runs) or, in
+// portable mode, the portable folder. Help > Open Log Folder shows it.
+initLog(join(dirname(resolveSettingsPath(getPortableDir(), app.getPath('userData'))), 'app.log'), {
+  console: !app.isPackaged
+})
+// Secrets to keep out of the log: saved keys, as entered (`${env:...}`
+// references) and as used (their values). MCP and custom tool secrets are
+// added once those services start (registerIpcHandlers).
+addLogSecretSource('settings', () => {
+  try {
+    return [...collectSecrets(getCurrentSettings()), ...collectSecrets(getEnteredSettings())]
+  } catch {
+    return []
+  }
+})
+log.info('app', `Started ${APP_NAME} ${app.getVersion()}`, {
+  electron: process.versions.electron,
+  platform: `${process.platform}-${process.arch}`,
+  packaged: app.isPackaged
+})
+
+/** Every string in the settings stored under a key-, token- or secret-like name, or in MCP env and headers. */
+function collectSecrets(value: unknown, key = '', found: string[] = [], depth = 0): string[] {
+  if (depth > 6 || value === null || value === undefined) return found
+  if (typeof value === 'string') {
+    if (/key|token|secret|password|auth/i.test(key) && value.trim()) found.push(value)
+    return found
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectSecrets(item, key, found, depth + 1)
+  } else if (typeof value === 'object') {
+    for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
+      // Header and env values (MCP servers) are secrets whatever they are called.
+      const inherited = /^(headers|env)$/i.test(key) ? 'secret' : childKey
+      collectSecrets(child, inherited, found, depth + 1)
+    }
+  }
+  return found
+}
+
+// Crash handlers write at once: the process may not live to finish an asynchronous write.
+process.on('uncaughtException', (err) => {
+  log.error('app', 'Uncaught exception in the main process', describeError(err))
+  flushLogSync()
+})
+process.on('unhandledRejection', (reason) => {
+  log.error('app', 'Unhandled promise rejection in the main process', describeError(reason))
+  flushLogSync()
+})
+app.on('child-process-gone', (_event, details) => {
+  log.error('app', `${details.type} process gone`, { reason: details.reason, exitCode: details.exitCode, name: details.name, serviceName: details.serviceName })
+})
 
 // Saved images are served from the database at rl-blob://<sha256>. Must be
 // declared before the app is ready.
@@ -146,12 +213,69 @@ function setApplicationMenu(): void {
               gettingStartedDetail
             )
           }
+        },
+        { type: 'separator' },
+        {
+          label: 'Open Log Folder',
+          click: () => {
+            const path = logFilePath()
+            if (path) void shell.openPath(dirname(path))
+          }
+        },
+        {
+          label: 'Copy Recent Log',
+          click: () => { void copyRecentLog() }
         }
       ]
     }
   ]
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate))
+}
+
+/** Lines Help > Copy Recent Log puts on the clipboard. */
+const RECENT_LOG_LINES = 500
+/** Longest page message (pop-up or console error) logged. */
+const PAGE_MESSAGE_MAX_CHARS = 1_000
+
+/**
+ * Puts the log's last lines on the clipboard, headed by what a bug report
+ * needs: app, OS and Electron versions and the active provider and model.
+ * Lines are cleaned again, so a key saved since they were written is hidden too.
+ */
+async function copyRecentLog(): Promise<void> {
+  const path = logFilePath()
+  if (!path) return
+  await flushLog()
+  const readLines = async (file: string) => {
+    try {
+      return (await readFile(file, 'utf-8')).split('\n').filter((line) => line.length > 0)
+    } catch {
+      return []
+    }
+  }
+  let lines = await readLines(path)
+  if (lines.length < RECENT_LOG_LINES) lines = [...(await readLines(`${path}.1`)), ...lines]
+  lines = lines.slice(-RECENT_LOG_LINES).map((line) => cleanText(line))
+
+  let provider = 'unknown'
+  let model = 'unknown'
+  try {
+    const settings = getCurrentSettings()
+    provider = settings.activeProvider
+    model = settings.providers[settings.activeProvider]?.selectedModel || settings.defaultModel || 'unknown'
+  } catch {
+    // Settings not loaded.
+  }
+  const header = [
+    `${APP_NAME} ${app.getVersion()}${app.isPackaged ? '' : ' (development)'}`,
+    `OS: ${process.platform} ${osRelease()} (${process.getSystemVersion()}) ${process.arch}`,
+    `Electron ${process.versions.electron} | Chromium ${process.versions.chrome} | Node ${process.versions.node}`,
+    `Provider: ${cleanText(provider)} | Model: ${cleanText(model)}`,
+    `Last ${lines.length} log lines:`,
+    ''
+  ]
+  clipboard.writeText([...header, ...lines].join('\n') + '\n')
 }
 
 const EXTERNAL_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
@@ -257,6 +381,23 @@ function createWindow(): void {
   mainWindow.webContents.on('did-finish-load', () => {
     mainWindow?.setTitle(APP_WINDOW_TITLE)
   })
+
+  // The page's own failures: uncaught errors and console.error calls.
+  mainWindow.webContents.on('console-message', (details) => {
+    if (details.level !== 'error') return
+    // Capped; URLs in it are cut to their host, like everything logged.
+    log.error('page', details.message.slice(0, PAGE_MESSAGE_MAX_CHARS), {
+      source: details.sourceId ? `${details.sourceId}:${details.lineNumber}` : undefined
+    })
+  })
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    log.error('page', 'Page process gone', { reason: details.reason, exitCode: details.exitCode })
+  })
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (isMainFrame) log.error('page', 'Page failed to load', { errorCode, errorDescription, url: validatedURL })
+  })
+  mainWindow.on('unresponsive', () => log.warn('page', 'Window stopped responding'))
+  mainWindow.on('responsive', () => log.info('page', 'Window responding again'))
 
   // ─── External links open in the default browser, never in-app ────────────
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -384,9 +525,7 @@ function registerIpcHandlers(): void {
   // Resolve paths
   // The portable .exe runs from a temporary unpacked copy, so its portable
   // folder is the resources folder beside the .exe itself.
-  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
-    ? join(process.env.PORTABLE_EXECUTABLE_DIR, 'resources')
-    : process.resourcesPath
+  const portableDir = getPortableDir()
   const settingsPath = resolveSettingsPath(portableDir, app.getPath('userData'))
   const dbPath = resolveDbPath(portableDir, app.getPath('userData'))
 
@@ -493,6 +632,20 @@ function registerIpcHandlers(): void {
     return result.response === 1
   })
 
+  // 10. Pop-ups the page shows go in the log too.
+  handleIpc('log:write', (_event, entry) => {
+    assertObject(entry, 'entry')
+    // Capped; URLs in it are cut to their host, like everything logged.
+    const message = typeof entry.message === 'string' ? entry.message.slice(0, PAGE_MESSAGE_MAX_CHARS) : ''
+    if (!message) return
+    const level: LogLevel = entry.level === 'error' ? 'error' : 'warn'
+    logEntry(level, 'popup', message)
+  })
+
+  // MCP and custom tool secrets (env and header values, OAuth tokens).
+  addLogSecretSource('mcp', () => getMcpService().logSecrets())
+  addLogSecretSource('customTools', () => getCustomToolService().logSecrets())
+
   handleIpc('dialog:openTextFile', async () => {
     if (!mainWindow) return null
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -578,6 +731,7 @@ function documentProcessChannel(): TaskChannel {
   const child = utilityProcess.fork(taskWorkerPath, [], { serviceName: `${APP_NAME} documents`, stdio: 'pipe' })
   // Its logs (e.g. why a file couldn't be read) go to the app's own log.
   child.stdout?.on('data', (data: Buffer) => process.stdout.write(`[documents] ${data}`))
+  // Its own log entries come over its message channel (see background.ts).
   child.stderr?.on('data', (data: Buffer) => process.stderr.write(`[documents] ${data}`))
   let started = false
   const queued: unknown[] = []
@@ -641,6 +795,8 @@ app.whenReady().then(() => {
   } catch (err) {
     // Most likely the chat database: made by a newer version, or an upgrade
     // step failed. Say so plainly instead of opening a window that can't work.
+    log.error('app', 'Could not start', describeError(err))
+    flushLogSync()
     dialog.showErrorBox(`${APP_NAME} could not start`, err instanceof Error ? err.message : String(err))
     app.exit(1)
     return
@@ -668,6 +824,19 @@ app.on('window-all-closed', () => {
 })
 
 let mcpShutdownStarted = false
+let logFlushedForQuit = false
+
+// The log's last lines land before the app exits: quitting waits for one
+// asynchronous flush; anything logged after it is written at once.
+app.on('will-quit', (event) => {
+  if (logFlushedForQuit) {
+    flushLogSync()
+    return
+  }
+  event.preventDefault()
+  logFlushedForQuit = true
+  void flushLog().finally(() => app.quit())
+})
 
 app.on('before-quit', (event) => {
   // Close MCP connections (and their child processes) first, then quit for real.

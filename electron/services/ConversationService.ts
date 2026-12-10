@@ -5,8 +5,10 @@ import { DEFAULT_MODEL, DEFAULT_PROVIDER, isProviderName } from '../../src/lib/p
 import { BLOB_ID_PATTERN, isImageMimeType } from '../../src/lib/attachments'
 import { isVideoMimeType } from '../../src/lib/toolVideos'
 import { parseSavedReasoning } from '../lib/savedReasoning'
+import { addOverheadCost, parseOverheadCost, parseReplyCost } from '../../src/lib/cost'
 import type {
   Attachment,
+  ChatCost,
   ChatStorageInfo,
   Conversation,
   ConversationRequestInfo,
@@ -19,6 +21,7 @@ import type {
   SelectBranchOptions,
   StoredImageInfo
 } from '../../src/types'
+import { describeError, log } from '../lib/log'
 
 function parseRequestInfo(value: unknown): ConversationRequestInfo | null {
   if (typeof value !== 'string' || value.length === 0) return null
@@ -74,7 +77,7 @@ const MAX_BRANCH_DEPTH = 100_000
  * A message's columns as the page sees them: everything but `replay` (saved
  * reasoning blocks), which only the main process reads, when it builds a request.
  */
-const MESSAGE_COLUMNS = 'id, conversation_id, parent_id, role, content, attachments, thinking, tool_calls, timestamp, created_at'
+const MESSAGE_COLUMNS = 'id, conversation_id, parent_id, role, content, attachments, thinking, tool_calls, timestamp, created_at, cost'
 
 const SUBTREE_CTE = `WITH RECURSIVE subtree(id, depth) AS (
   SELECT ?, 0
@@ -195,7 +198,8 @@ export class ConversationService {
     { name: 'images out of message text', run: () => this.moveInlineImagesToAttachmentStore() },
     { name: 'message tree', run: () => this.addMessageTree() },
     { name: 'file history', run: () => FileHistoryStore.createSchema(this.db) },
-    { name: 'reply reasoning', run: () => this.addReplyReasoningColumn() }
+    { name: 'reply reasoning', run: () => this.addReplyReasoningColumn() },
+    { name: 'reply cost', run: () => this.addCostColumns() }
   ]
 
   /** The schema version this build writes (see `migrations`). */
@@ -327,7 +331,7 @@ export class ConversationService {
       try {
         this.compact()
       } catch (err) {
-        console.warn('[ConversationService] Could not compact the database after moving images:', err)
+        log.warn('ConversationService', 'Could not compact the database after moving images', describeError(err))
       }
     }
   }
@@ -374,7 +378,7 @@ export class ConversationService {
       })()
       return true
     } catch (err) {
-      console.warn('[ConversationService] Message search index unavailable, using LIKE search:', err)
+      log.warn('ConversationService', 'Message search index unavailable, using LIKE search', describeError(err))
       return false
     }
   }
@@ -440,6 +444,22 @@ export class ConversationService {
     const columns = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
     if (!columns.some((column) => column.name === 'replay')) {
       this.db.exec('ALTER TABLE messages ADD COLUMN replay TEXT')
+    }
+  }
+
+  /**
+   * What each reply cost (ReplyCost, as JSON), and what a chat spent outside
+   * its replies on compaction and titles (ChatOverheadCost). Null when
+   * nothing reported a cost, and for everything saved before 1.11.
+   */
+  private addCostColumns(): void {
+    const messageColumns = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
+    if (!messageColumns.some((column) => column.name === 'cost')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN cost TEXT')
+    }
+    const conversationColumns = this.db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name: string }>
+    if (!conversationColumns.some((column) => column.name === 'overhead_cost')) {
+      this.db.exec('ALTER TABLE conversations ADD COLUMN overhead_cost TEXT')
     }
   }
 
@@ -519,6 +539,7 @@ export class ConversationService {
   }
 
   private toMessage(row: Record<string, unknown>): Message {
+    const cost = parseReplyCost(row.cost)
     let attachments: Attachment[] | undefined
     if (typeof row.attachments === 'string' && row.attachments.length > 0) {
       try {
@@ -543,7 +564,8 @@ export class ConversationService {
       thinking: typeof row.thinking === 'string' ? row.thinking : undefined,
       toolCalls: typeof row.tool_calls === 'string' ? row.tool_calls : undefined,
       timestamp: row.timestamp as string,
-      createdAt: row.created_at as number
+      createdAt: row.created_at as number,
+      ...(cost ? { cost } : {})
     }
   }
 
@@ -793,11 +815,14 @@ export class ConversationService {
         (sourceConversation.profile_id as string | null) ?? null
       )
 
-      // Copied from the source row, saved reasoning included (the fork keeps its model).
+      // Copied from the source row, saved reasoning included (the fork keeps its
+      // model). A reply's cost comes along marked as copied: the fork shows it,
+      // but its total counts only what the fork itself spends.
       const insertForkMessage = this.stmt(
         'insertForkMessageCopy',
-        `INSERT INTO messages (id, conversation_id, parent_id, role, content, attachments, thinking, tool_calls, timestamp, created_at, replay)
-         SELECT ?, ?, ?, role, content, attachments, thinking, tool_calls, timestamp, created_at, replay
+        `INSERT INTO messages (id, conversation_id, parent_id, role, content, attachments, thinking, tool_calls, timestamp, created_at, replay, cost)
+         SELECT ?, ?, ?, role, content, attachments, thinking, tool_calls, timestamp, created_at, replay,
+                CASE WHEN json_valid(cost) THEN json_set(cost, '$.copied', json('true')) ELSE NULL END
            FROM messages WHERE id = ?`
       )
 
@@ -855,8 +880,8 @@ export class ConversationService {
 
       this.stmt(
         'createMessage',
-        `INSERT INTO messages (id, conversation_id, parent_id, role, content, attachments, thinking, tool_calls, timestamp, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO messages (id, conversation_id, parent_id, role, content, attachments, thinking, tool_calls, timestamp, created_at, cost)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         data.conversationId,
@@ -867,7 +892,8 @@ export class ConversationService {
         data.thinking ?? null,
         data.toolCalls || null,
         timestamp,
-        now
+        now,
+        data.cost ? JSON.stringify(data.cost) : null
       )
       this.linkBlobs(id, attachments.blobIds)
       this.setActiveLeaf(data.conversationId, id)
@@ -891,7 +917,8 @@ export class ConversationService {
     const shouldUpdateMessage =
       data.content !== undefined ||
       data.thinking !== undefined ||
-      data.toolCalls !== undefined
+      data.toolCalls !== undefined ||
+      data.cost !== undefined
 
     if (!shouldUpdateMessage) return
 
@@ -903,12 +930,14 @@ export class ConversationService {
         `UPDATE messages SET
           content = COALESCE(?, content),
           thinking = COALESCE(?, thinking),
-          tool_calls = COALESCE(?, tool_calls)
+          tool_calls = COALESCE(?, tool_calls),
+          cost = COALESCE(?, cost)
          WHERE id = ?`
       ).run(
         data.content ?? null,
         data.thinking ?? null,
         data.toolCalls ?? null,
+        data.cost ? JSON.stringify(data.cost) : null,
         id
       )
 
@@ -918,6 +947,63 @@ export class ConversationService {
     })
 
     updateInTransaction()
+  }
+
+  /**
+   * Adds a compaction or title request to what the chat spent outside its
+   * replies; `cost` is undefined when the request reported none.
+   */
+  addOverheadCost(conversationId: string, cost: number | undefined): void {
+    this.db.transaction(() => {
+      const row = this.stmt('getOverheadCost', 'SELECT overhead_cost FROM conversations WHERE id = ?')
+        .get(conversationId) as { overhead_cost: string | null } | undefined
+      if (!row) return
+      const next = addOverheadCost(parseOverheadCost(row.overhead_cost), cost)
+      this.stmt('setOverheadCost', 'UPDATE conversations SET overhead_cost = ? WHERE id = ?')
+        .run(JSON.stringify(next), conversationId)
+    })()
+  }
+
+  /**
+   * What the chat has cost: every version of every reply made in it, plus
+   * compaction and titles. Replies a fork copied are counted apart, not in
+   * the total. Null when nothing in the chat reported a cost.
+   */
+  getChatCost(conversationId: string): ChatCost | null {
+    const conversation = this.stmt('getOverheadCost', 'SELECT overhead_cost FROM conversations WHERE id = ?')
+      .get(conversationId) as { overhead_cost: string | null } | undefined
+    if (!conversation) return null
+
+    const rows = this.stmt(
+      'listMessageCosts',
+      'SELECT cost FROM messages WHERE conversation_id = ? AND cost IS NOT NULL'
+    ).all(conversationId) as Array<{ cost: string }>
+
+    let replies = 0
+    let replyCost = 0
+    let copiedCost = 0
+    let partial = false
+    let estimated = false
+    for (const row of rows) {
+      const cost = parseReplyCost(row.cost)
+      if (!cost) continue
+      if (cost.copied) {
+        copiedCost += cost.total
+        continue
+      }
+      replies += 1
+      replyCost += cost.total
+      partial ||= cost.partial === true
+      estimated ||= cost.estimated === true
+    }
+
+    const overhead = parseOverheadCost(conversation.overhead_cost)
+    const overheadKnown = overhead !== null && overhead.costedRequests > 0
+    if (replies === 0 && copiedCost === 0 && !overheadKnown) return null
+    const overheadCost = overheadKnown ? overhead.total : 0
+    if (overheadKnown && overhead.costedRequests < overhead.requests) partial = true
+
+    return { total: replyCost + overheadCost, replies, replyCost, overheadCost, copiedCost, partial, estimated }
   }
 
   /**

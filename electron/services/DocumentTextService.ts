@@ -3,6 +3,7 @@ import { extname } from 'path'
 import { extractPdfTextWithFallback } from './PdfAttachmentService'
 import { extractWordTextWithFallback } from './WordAttachmentService'
 import { extractSpreadsheetText } from './SpreadsheetAttachmentService'
+import { describeError, log } from '../lib/log'
 
 /**
  * Binary document formats whose text is extracted before it reaches the
@@ -70,7 +71,7 @@ export async function extractDocumentText(filePath: string): Promise<string | nu
     return await extractor(filePath)
   } catch (err) {
     // The short reason goes to the model and the user; the full error to the log.
-    console.warn(`[DocumentTextService] Could not extract ${extension} text:`, err)
+    log.warn('DocumentTextService', `Could not extract ${extension} text`, describeError(err))
     throw new DocumentExtractionError(describeFailure(err))
   }
 }

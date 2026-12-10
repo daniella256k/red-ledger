@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LlmService, MAX_PARALLEL_TOOL_CALLS, MAX_TOOL_CALLS, runWithinLimits, type ToolExecutor, addCacheUsage, buildPastReplyMessages, needsReasoningReplay, buildToolCallBudgetNotice, estimateUsage, fitToolResultsToContext, formatMessageTime, dropOldestToFit } from '../LlmService'
+import { LlmService, MAX_PARALLEL_TOOL_CALLS, MAX_TOOL_CALLS, runWithinLimits, type ToolExecutor, addCacheUsage, addRequestCost, addToolCost, emptyReplyCost, hasReportedCost, buildPastReplyMessages, needsReasoningReplay, buildToolCallBudgetNotice, estimateUsage, fitToolResultsToContext, formatMessageTime, dropOldestToFit } from '../LlmService'
 import { parseStoredToolCalls } from '../../../src/lib/storedToolCalls'
 import { sanitizeSettings } from '../SettingsService'
 import { BaseLLMProvider, readContextLength, reportedUsageChunk } from '../../lib/providers/base'
@@ -1109,6 +1109,102 @@ describe('LlmService prompt cache use', () => {
     const usage = chunks.find((c) => c.type === 'usage')?.usage
     expect(usage).toMatchObject({ promptTokens: 2100, cachedTokens: 1800 })
     expect(usage?.cache).toEqual({ requests: 2, promptTokens: 4100, readTokens: 1800, writeTokens: 1800 })
+  })
+})
+
+describe('LlmService reply cost', () => {
+  const usage = (cost: number | undefined, extra: { cachedTokens?: number } = {}) => ({
+    promptTokens: 1000, completionTokens: 50, contextLength: null, estimated: false, ...extra,
+    ...(cost !== undefined ? { cost } : {})
+  })
+
+  it('adds up every request of a turn, like the cache counts', () => {
+    let cost = addRequestCost(emptyReplyCost(), usage(0.002, { cachedTokens: 0 }))
+    cost = addRequestCost(cost, usage(0.003, { cachedTokens: 800 }))
+    expect(cost).toEqual({
+      total: 0.005, requests: 2, costedRequests: 2, modelCost: 0.005,
+      promptTokens: 2000, completionTokens: 100, cacheReadTokens: 800
+    })
+    expect(cost.partial).toBeUndefined()
+  })
+
+  it('marks the total partial when a request reported no cost or never finished', () => {
+    let cost = addRequestCost(emptyReplyCost(), usage(0.002))
+    cost = addRequestCost(cost, null)
+    expect(cost).toMatchObject({ total: 0.002, requests: 2, costedRequests: 1, partial: true })
+
+    // A provider that reports no cost at all has nothing to show.
+    const silent = addRequestCost(addRequestCost(emptyReplyCost(), usage(undefined)), usage(undefined))
+    expect(hasReportedCost(silent)).toBe(false)
+  })
+
+  it('adds what generation tools reported, and only for calls that made something', () => {
+    let cost = addRequestCost(emptyReplyCost(), usage(0.01))
+    cost = addToolCost(cost, 'generate_video', { success: true, cost_usd: 0.5 })
+    cost = addToolCost(cost, 'generate_image', { success: false, error: 'no credit' })
+    cost = addToolCost(cost, 'read_file', { success: true, cost_usd: 9 })
+    expect(cost).toMatchObject({ total: 0.51, modelCost: 0.01, tools: { generate_video: { calls: 1, costed: 1, cost: 0.5 } } })
+    expect(cost.tools).not.toHaveProperty('generate_image')
+    expect(cost.partial).toBeUndefined()
+
+    // A picture made with no cost reported (OpenAI's Images API): spent, but unknown.
+    cost = addToolCost(cost, 'generate_image', { success: true })
+    expect(cost).toMatchObject({ total: 0.51, partial: true, tools: { generate_image: { calls: 1, costed: 0, cost: 0 } } })
+  })
+
+  /** A provider whose first round calls a tool and second answers, each reporting `costs[round]`; 'fail' ends the round in an error. */
+  function costProvider(name: 'custom' | 'openrouter', costs: Array<number | 'fail'>) {
+    let round = 0
+    class CostingProvider extends BaseLLMProvider {
+      sendStreaming(options: ProviderSendOptions) {
+        const current = round++
+        queueMicrotask(() => {
+          const outcome = costs[current]
+          if (outcome === 'fail') {
+            options.onChunk({ type: 'error', error: 'connection reset' })
+            return
+          }
+          if (current === 0) options.onChunk({ type: 'tool_call', toolCall: { id: 'c1', name: 'noop_cost', arguments: {} } })
+          else options.onChunk({ type: 'text', content: 'Done.' })
+          options.onChunk(reportedUsageChunk(1000, 20, { cost: outcome })!)
+          options.onChunk({ type: 'done' })
+        })
+        return { abort: () => {} }
+      }
+      async listModels() { return [] }
+    }
+    registerProvider({ name, displayName: 'Costing', defaultBaseUrl: '', factory: () => new CostingProvider('', '') })
+  }
+
+  registerTool({
+    definition: { type: 'function', function: { name: 'noop_cost', description: 'Does nothing', parameters: { type: 'object' } } },
+    execute: async () => ({ ok: true })
+  })
+
+  async function runTurn(provider: 'custom' | 'openrouter') {
+    const service = new LlmService({ getSettings: () => sanitizeSettings(undefined), getSystemPrompt: () => 'system' })
+    const chunks: StreamChunk[] = []
+    await service.orchestrateStream(
+      { conversationId: 'chat-cost', model: 'cost-test', provider, messages: [{ role: 'user', content: 'go', timestamp: 't' }] },
+      `stream-cost-${provider}`,
+      { send: (chunk) => chunks.push(chunk) },
+      async (tc) => ({ ...tc, result: { ok: true } })
+    )
+    return chunks.filter((c) => c.type === 'cost').map((c) => c.cost!)
+  }
+
+  it('sends the running cost after each round, summed over the turn', async () => {
+    costProvider('custom', [0.002, 0.003])
+    const costs = await runTurn('custom')
+    expect(costs.map((c) => c.total)).toEqual([0.002, 0.005])
+    expect(costs.at(-1)).toMatchObject({ requests: 2, costedRequests: 2, promptTokens: 2000 })
+    expect(costs.at(-1)?.partial).toBeUndefined()
+  })
+
+  it('keeps what a failed reply is known to have cost, marked partial', async () => {
+    costProvider('openrouter', [0.002, 'fail'])
+    const costs = await runTurn('openrouter')
+    expect(costs.at(-1)).toMatchObject({ total: 0.002, requests: 2, costedRequests: 1, partial: true })
   })
 })
 

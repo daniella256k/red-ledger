@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from 'fs'
+import { describeError, log } from '../lib/log'
 
 /**
  * Window size and position, remembered between launches in window-state.json.
@@ -74,6 +75,6 @@ export function saveWindowState(path: string, state: WindowState): void {
     writeFileSync(tempPath, JSON.stringify(state), 'utf-8')
     renameSync(tempPath, path)
   } catch (err) {
-    console.warn('[windowState] Could not save window state:', err)
+    log.warn('windowState', 'Could not save window state', describeError(err))
   }
 }

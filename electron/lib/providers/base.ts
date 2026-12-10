@@ -125,23 +125,26 @@ function countOrUndefined(value: unknown): number | undefined {
 
 /**
  * A 'usage' chunk for counts the provider reported; LlmService fills in the
- * context window. Prompt cache counts are kept only when the provider sent them.
+ * context window. Prompt cache counts and the cost (US dollars) are kept only
+ * when the provider sent them.
  */
 export function reportedUsageChunk(
   promptTokens: unknown,
   completionTokens: unknown,
-  cache: { cachedTokens?: unknown; cacheWriteTokens?: unknown } = {}
+  extra: { cachedTokens?: unknown; cacheWriteTokens?: unknown; cost?: unknown } = {}
 ): StreamChunk | null {
   if (typeof promptTokens !== 'number' || !Number.isFinite(promptTokens) || promptTokens <= 0) return null
-  const cachedTokens = countOrUndefined(cache.cachedTokens)
-  const cacheWriteTokens = countOrUndefined(cache.cacheWriteTokens)
+  const cachedTokens = countOrUndefined(extra.cachedTokens)
+  const cacheWriteTokens = countOrUndefined(extra.cacheWriteTokens)
+  const cost = countOrUndefined(extra.cost)
   const usage: ContextUsage = {
     promptTokens,
     completionTokens: typeof completionTokens === 'number' && Number.isFinite(completionTokens) ? completionTokens : 0,
     contextLength: null,
     estimated: false,
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
-    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {})
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(cost !== undefined ? { cost } : {})
   }
   return { type: 'usage', usage }
 }

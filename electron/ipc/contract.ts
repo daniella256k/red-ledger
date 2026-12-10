@@ -8,13 +8,14 @@
  * customTools:status, menu:action) don't fit invoke/handle; their payloads are typed in src/types.
  */
 import type {
-  Conversation, Message, Settings, FileNode,
+  Conversation, Message, Settings, FileNode, ChatCost,
   Attachment, AttachmentParseResult, ContextProfile,
   McpServerStatus, McpSignInResult, CustomToolsStatus,
   StorageOverview, ChatStorageInfo, StoredImageInfo, RemoveImageResult, CompactResult,
   SelectBranchOptions, FileUndoResult,
   TurnStartRequest, CompactStartResult, LiveTurn,
-  DrawingFormat, DrawingSaveResult, ImageGenerationProvider, ImageModelInfo, VideoModelInfo
+  DrawingFormat, DrawingSaveResult, ImageGenerationProvider, ImageModelInfo, VideoModelInfo,
+  PageLogEntry
 } from '../../src/types'
 
 export type ChatExportFormat = 'markdown' | 'xml'
@@ -50,6 +51,7 @@ export interface IpcContract {
   'db:listConversations':       { params: [];                                          result: Conversation[] }
   'db:searchConversations':     { params: [query: string];                             result: Conversation[] }
   'db:getConversation':         { params: [id: string];                                result: Conversation | null }
+  'db:getChatCost':             { params: [conversationId: string];                    result: ChatCost | null }
   'db:createConversation':      { params: [data: Partial<Conversation>];               result: Conversation }
   'db:updateConversation':      { params: [id: string, data: Partial<Conversation>];   result: void }
   'db:deleteConversation':      { params: [id: string];                                result: void }
@@ -130,6 +132,9 @@ export interface IpcContract {
   'drawing:save':               { params: [name: string, format: DrawingFormat, data: string | Uint8Array]; result: DrawingSaveResult }
   'drawing:saveImage':          { params: [blobId: string, name: string];              result: DrawingSaveResult }
   'drawing:copyImage':          { params: [blobId: string];                            result: void }
+
+  // The app's log file (pop-ups the page showed)
+  'log:write':                  { params: [entry: PageLogEntry];                       result: void }
 }
 
 // ─── Derived helper types ───────────────────────────────────────────────────

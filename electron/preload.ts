@@ -88,6 +88,9 @@ const api: RedLedgerAPI = {
   getConversation: (id: string) =>
     ipcRenderer.invoke('db:getConversation', id),
 
+  getChatCost: (conversationId: string) =>
+    ipcRenderer.invoke('db:getChatCost', conversationId),
+
   createConversation: (data) =>
     ipcRenderer.invoke('db:createConversation', data),
 
@@ -278,6 +281,9 @@ const api: RedLedgerAPI = {
 
   copyStoredImage: (blobId) =>
     ipcRenderer.invoke('drawing:copyImage', blobId),
+
+  writeLog: (entry) =>
+    ipcRenderer.invoke('log:write', entry),
 
   onMenuAction: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, action: unknown) => {

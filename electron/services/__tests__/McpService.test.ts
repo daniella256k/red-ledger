@@ -797,6 +797,34 @@ describe('McpService OAuth', () => {
   })
 })
 
+describe('McpService log secrets', () => {
+  it('lists resolved env and header values, client secrets and saved OAuth tokens', async () => {
+    const store = createMemoryAuthStore()
+    store.set('remote-1', {
+      binding: 'b',
+      tokens: { access_token: 'oauth-access-q7Zr2mPx', refresh_token: 'oauth-refresh-N8bYh3Jd', token_type: 'Bearer' },
+      codeVerifier: 'verifier-Lp2Xz6Hc1R',
+      clientInformation: { client_id: 'id', client_secret: 'dyn-client-secret-77' }
+    })
+    const variableContext = () => ({ userHome: tmpdir(), pathSeparator: '/', env: { MY_KEY: 'resolved-env-Wq4nT8vL' } })
+    const { service } = setup({ deps: { authStore: store, variableContext } })
+    activeService = service
+    service.applyServers([
+      stdioServer({ env: { API_KEY: '${env:MY_KEY}' } }),
+      remoteServer({ headers: { 'X-Api-Key': 'header-value-Rb5mK2' }, oauth: { clientId: 'c', clientSecret: 'static-client-secret-9' } })
+    ], null)
+    await waitForState(service, 'srv-1', 'connected')
+
+    const secrets = service.logSecrets()
+    for (const value of [
+      'resolved-env-Wq4nT8vL', '${env:MY_KEY}', 'header-value-Rb5mK2', 'static-client-secret-9',
+      'oauth-access-q7Zr2mPx', 'oauth-refresh-N8bYh3Jd', 'verifier-Lp2Xz6Hc1R', 'dyn-client-secret-77'
+    ]) {
+      expect(secrets).toContain(value)
+    }
+  })
+})
+
 describe('resolveStdioLaunch', () => {
   it('uses the .cmd shim for npx on Windows and keeps PATHEXT', () => {
     const launch = resolveStdioLaunch(

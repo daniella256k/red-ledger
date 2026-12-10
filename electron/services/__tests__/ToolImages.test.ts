@@ -470,6 +470,24 @@ describe('ImageGenerationService', () => {
     expect(body).toMatchObject({ modalities: ['image', 'text'], image_config: { aspect_ratio: '1:1' }, stream: false })
   })
 
+  it('reads what OpenRouter billed for the picture, from either API, and nothing when it says nothing', async () => {
+    vi.spyOn(axios, 'post').mockResolvedValueOnce({ data: { data: [{ b64_json: PNG.toString('base64') }], usage: { cost: 0.04 } } })
+    const service = new ImageGenerationService(() => imageSettings('openrouter', 'some/image-model'))
+    expect((await service.generate({ prompt: 'a cat' })).cost).toBe(0.04)
+
+    vi.restoreAllMocks()
+    vi.spyOn(axios, 'post')
+      .mockRejectedValueOnce(axiosError(400, 'model not available on the Images API'))
+      .mockResolvedValueOnce({ data: { choices: [{ message: { content: '', images: [{ image_url: { url: PNG_URL } }] } }], usage: { cost: 0.039 } } })
+    const chat = new ImageGenerationService(() => imageSettings('openrouter', 'google/gemini-2.5-flash-image'))
+    expect((await chat.generate({ prompt: 'a cat' })).cost).toBe(0.039)
+
+    vi.restoreAllMocks()
+    vi.spyOn(axios, 'post').mockResolvedValueOnce({ data: { data: [{ b64_json: PNG.toString('base64') }] } })
+    const openAi = new ImageGenerationService(() => imageSettings('openai', 'gpt-image-2'))
+    expect(await openAi.generate({ prompt: 'a cat' })).not.toHaveProperty('cost')
+  })
+
   it('does not fall back after an auth or billing failure', async () => {
     const post = vi.spyOn(axios, 'post').mockRejectedValueOnce(axiosError(402, 'Insufficient credits'))
     const service = new ImageGenerationService(() => imageSettings('openrouter', 'google/gemini-2.5-flash-image'))

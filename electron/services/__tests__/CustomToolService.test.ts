@@ -187,6 +187,16 @@ describe('CustomToolService', () => {
   })
 })
 
+describe('CustomToolService log secrets', () => {
+  it("lists each file's header values and the ${env:} values they use", () => {
+    const { service } = makeService({ LIBRARY_KEY: 'library-key-Zt8wQ3' })
+    service.ensureFolder()
+    writeTools('library.json', LIBRARY)
+    service.reload()
+    expect(service.logSecrets()).toEqual(expect.arrayContaining(['library-key-Zt8wQ3', 'Bearer library-key-Zt8wQ3']))
+  })
+})
+
 describe('toCustomToolResult', () => {
   it('clips a long body and says so', () => {
     const text = 'x'.repeat(MAX_CUSTOM_TOOL_RESULT_CHARS + 50)

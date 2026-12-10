@@ -23,6 +23,7 @@ import { MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW } from '../../src/lib/modelOptio
 import { DEFAULT_IMAGE_MODELS, isImageGenerationProvider } from '../../src/lib/toolImages'
 import { DEFAULT_MAX_VIDEO_SECONDS, DEFAULT_VIDEO_MODEL, MAX_VIDEO_SECONDS_LIMIT } from '../../src/lib/toolVideos'
 import { DEFAULT_REASONING_EFFORT, isReasoningEffort } from '../../src/lib/reasoningEffort'
+import { describeError, log } from '../lib/log'
 
 const DEFAULT_SETTINGS: Settings = {
   activeProvider: DEFAULT_PROVIDER,
@@ -290,7 +291,7 @@ export class SettingsService {
     } catch (err) {
       // Another computer's or user's keychain (a copied portable folder, say):
       // the keys have to be entered again, and the file is replaced on save.
-      console.warn('[SettingsService] Could not read saved API keys:', err)
+      log.warn('SettingsService', 'Could not read saved API keys', describeError(err))
       return {}
     }
   }
@@ -333,7 +334,7 @@ export class SettingsService {
           try {
             return this.save(settings)
           } catch (err) {
-            console.warn('[SettingsService] Could not move API keys to their storage:', err)
+            log.warn('SettingsService', 'Could not move API keys to their storage', describeError(err))
           }
         }
         return settings
@@ -346,7 +347,7 @@ export class SettingsService {
           const keptPath = `${this.settingsPath}.corrupt-${Date.now()}`
           copyFileSync(this.settingsPath, keptPath)
           this.keptCorruptCopy = true
-          console.warn(`[SettingsService] Could not read settings; kept a copy at ${keptPath}:`, err)
+          log.warn('SettingsService', `Could not read settings; kept a copy at ${keptPath}`, describeError(err))
         } catch {
           // Nothing more we can do; fall back to defaults.
         }

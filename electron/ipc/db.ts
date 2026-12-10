@@ -39,6 +39,11 @@ export function registerDbHandlers(
     return service.getConversation(id)
   })
 
+  handleIpc('db:getChatCost', (_e, conversationId) => {
+    assertString(conversationId, 'conversationId')
+    return service.getChatCost(conversationId)
+  })
+
   handleIpc('db:createConversation', (_e, data) => {
     assertObject(data, 'data')
     return service.createConversation(data)

@@ -9,7 +9,9 @@ import type {
   ReasoningEcho,
   ToolDefinition
 } from '../lib/providers/base'
+import { TRUNCATED_REPLY_NOTICE } from '../lib/providers/base'
 import { createProvider } from '../lib/providers/registry'
+import { describeError, log, type LogDetails } from '../lib/log'
 import { formatToolResultForModel, getToolDefinitions, getToolInfo, getToolParallel, type ToolLimit, type ToolRunOptions } from '../lib/tools/registry'
 import {
   GENERATE_IMAGE_TOOL,
@@ -38,8 +40,7 @@ import type {
   VisionMode,
   ContextUsage,
   CacheUsage,
-  SavedReasoning
-} from '../../src/types'
+  SavedReasoning, ReplyCost } from '../../src/types'
 
 // Side-effect imports: each provider self-registers when loaded
 import '../lib/providers/openai'
@@ -131,6 +132,49 @@ function buildTitleGenerationExtraBody(provider: ProviderName): Record<string, u
       exclude: true
     }
   }
+}
+
+/** A tool call that ended in an error goes in the log (the model sees it; the user may not). */
+function logToolFailure(call: ToolCall, model: string): void {
+  const result = call.result
+  if (!result || typeof result !== 'object' || !('error' in result)) return
+  const { error, code } = result as { error?: unknown; code?: unknown }
+  if (error === undefined || error === null || error === false) return
+  log.warn('tool', `${call.name} failed`, {
+    model,
+    code: typeof code === 'string' ? code : undefined,
+    error: typeof error === 'string' ? error : '[non-text error]',
+    ms: call.durationMs,
+    args: describeToolArguments(call.arguments)
+  })
+}
+
+/** A tool call's argument names and sizes ("url:42,max_chars:4"), never their values. */
+export function describeToolArguments(args: unknown): string | undefined {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
+  const parts = Object.entries(args as Record<string, unknown>).map(([name, value]) => {
+    let size: number
+    if (typeof value === 'string') size = value.length
+    else if (value === undefined) size = 0
+    else {
+      try {
+        size = JSON.stringify(value)?.length ?? 0
+      } catch {
+        size = 0
+      }
+    }
+    return `${name}:${size}`
+  })
+  return parts.length > 0 ? parts.join(',') : undefined
+}
+
+/** Why a title request that didn't fail still gave no title, in words for the log. */
+export function describeEmptyTitle(stats: { textChars: number; thinkingChars: number; truncated: boolean }): string {
+  if (stats.textChars > 0) return 'the reply had no usable title text'
+  if (stats.thinkingChars > 0 && stats.truncated) return 'the model spent its whole token budget reasoning'
+  if (stats.truncated) return 'the reply hit the token limit before any text (likely hidden reasoning)'
+  if (stats.thinkingChars > 0) return 'the model reasoned and then sent no text'
+  return 'the model sent no text'
 }
 
 /**
@@ -585,6 +629,72 @@ export function addCacheUsage(total: CacheUsage | null, usage: ContextUsage): Ca
   }
 }
 
+/** Tools whose results can carry what they cost (`cost_usd`, US dollars). */
+export const COSTED_TOOLS: ReadonlySet<string> = new Set([GENERATE_IMAGE_TOOL, GENERATE_VIDEO_TOOL])
+
+/** A reply with nothing spent yet. */
+export function emptyReplyCost(): ReplyCost {
+  return { total: 0, requests: 0, costedRequests: 0, modelCost: 0, promptTokens: 0, completionTokens: 0 }
+}
+
+/** Whether any part of a reply's cost was reported, so there is something to show. */
+export function hasReportedCost(cost: ReplyCost): boolean {
+  return cost.costedRequests > 0 || Object.values(cost.tools ?? {}).some((tool) => tool.costed > 0)
+}
+
+/** Something was spent that reported no cost, so the total is only a floor. */
+function withPartial(cost: ReplyCost): ReplyCost {
+  const unknownTool = Object.values(cost.tools ?? {}).some((tool) => tool.costed < tool.calls)
+  const partial = cost.costedRequests < cost.requests || unknownTool
+  const next = { ...cost }
+  if (partial) next.partial = true
+  else delete next.partial
+  return next
+}
+
+/**
+ * Adds one model request to the reply's cost, like addCacheUsage: `usage`
+ * is what the request reported, null when it ended (stopped or failed)
+ * before saying. A request without a cost makes the total partial.
+ */
+export function addRequestCost(total: ReplyCost, usage: ContextUsage | null): ReplyCost {
+  const next: ReplyCost = { ...total, requests: total.requests + 1 }
+  if (usage?.cost !== undefined) {
+    next.costedRequests += 1
+    next.modelCost += usage.cost
+    next.total += usage.cost
+    next.promptTokens += usage.promptTokens
+    next.completionTokens += usage.completionTokens
+    if (usage.cachedTokens !== undefined) next.cacheReadTokens = (total.cacheReadTokens ?? 0) + usage.cachedTokens
+  }
+  return withPartial(next)
+}
+
+/**
+ * Adds a finished tool call to the reply's cost. Only generation tools cost
+ * money, and only when they made something: a failed call adds nothing, a
+ * successful one without `cost_usd` makes the total partial.
+ */
+export function addToolCost(total: ReplyCost, toolName: string, result: unknown): ReplyCost {
+  if (!COSTED_TOOLS.has(toolName)) return total
+  const record = result && typeof result === 'object' ? result as Record<string, unknown> : null
+  if (record?.success !== true) return total
+  const cost = typeof record.cost_usd === 'number' && Number.isFinite(record.cost_usd) && record.cost_usd >= 0
+    ? record.cost_usd
+    : undefined
+  const previous = total.tools?.[toolName] ?? { calls: 0, costed: 0, cost: 0 }
+  const tool = {
+    calls: previous.calls + 1,
+    costed: previous.costed + (cost !== undefined ? 1 : 0),
+    cost: previous.cost + (cost ?? 0)
+  }
+  return withPartial({
+    ...total,
+    total: total.total + (cost ?? 0),
+    tools: { ...total.tools, [toolName]: tool }
+  })
+}
+
 /** Rough tokens-per-character ratio for text when the provider reports no usage. */
 const ESTIMATED_CHARS_PER_TOKEN = 4
 /** Rough flat cost per image part; real costs vary by provider and image size. */
@@ -928,6 +1038,12 @@ export class LlmService {
     let roundsAfterToolLimit = 0
     // Prompt cache use over the turn's requests, when the provider reports it.
     let cache: CacheUsage | null = null
+    // What the turn's requests and tools cost, sent after each addition so a
+    // stopped reply keeps what was known.
+    let cost = emptyReplyCost()
+    const sendCost = () => {
+      if (hasReportedCost(cost)) sink.send({ type: 'cost', cost })
+    }
     // Each round's reasoning, saved with the reply so later turns replay it unchanged.
     const savedReasoning: SavedReasoning = {
       v: 1,
@@ -1044,6 +1160,8 @@ export class LlmService {
         stream.handle = null
         const roundUsage = reportedUsage as ContextUsage | null
         if (roundUsage) cache = addCacheUsage(cache, roundUsage)
+        cost = addRequestCost(cost, roundUsage)
+        sendCost()
 
         // A local model that wasn't loaded before the first request is now, so
         // its server can say what window it was loaded with.
@@ -1162,7 +1280,12 @@ export class LlmService {
                 }
               }
           executedCalls[index] = executed
+          logToolFailure(executed, request.model)
           sink.send({ type: 'tool_result', toolCall: executed })
+          if (ran && COSTED_TOOLS.has(executed.name)) {
+            cost = addToolCost(cost, executed.name, executed.result)
+            sendCost()
+          }
         }
 
         for (const batch of batchToolCalls(scheduled)) {
@@ -1273,11 +1396,14 @@ export class LlmService {
    * Compaction: asks the model for a summary of the chat so far, to stand in
    * for it from the next message on. Runs without tools. Returns null when
    * stopped (cancelStream on `channel`). The usage is an estimate of the
-   * context the next request starts from.
+   * context the next request starts from. `onCost` hears once whether the
+   * summary request reported its cost (undefined when it didn't, or was
+   * stopped or failed first).
    */
   async compactConversation(
     request: LLMRequest,
-    channel: string
+    channel: string,
+    onCost?: (cost: number | undefined) => void
   ): Promise<{ summary: string; usage: ContextUsage } | null> {
     const provider = this.createProvider(request.provider)
     const settings = this.getSettings()
@@ -1311,6 +1437,7 @@ export class LlmService {
       messages.push(instruction)
 
       let text = ''
+      let requestCost: number | undefined
       const outcome = await new Promise<{ error: string } | null>((resolve) => {
         stream.handle = provider.sendStreaming({
           messages,
@@ -1324,10 +1451,13 @@ export class LlmService {
           ...(windowSetting ? { contextWindow: windowSetting } : {}),
           onChunk: (chunk: ProviderChunk) => {
             if (chunk.type === 'text') text += chunk.content || ''
+            else if (chunk.type === 'usage') requestCost = chunk.usage?.cost ?? requestCost
             else if (chunk.type === 'error') resolve({ error: chunk.error || 'The summary request failed.' })
             else if (chunk.type === 'done') resolve(null)
           }
         })
+      }).finally(() => {
+        onCost?.(requestCost)
       })
       if (stream.cancelled) return null
       if (outcome) throw new Error(outcome.error)
@@ -1395,7 +1525,11 @@ export class LlmService {
     return provider.listModels()
   }
 
-  async generateTitle(request: TitleGenerationRequest): Promise<string | null> {
+  /** `onCost` hears whether the title request reported its cost (undefined when it didn't). */
+  async generateTitle(
+    request: TitleGenerationRequest,
+    onCost?: (cost: number | undefined) => void
+  ): Promise<string | null> {
     const prompt = request.prompt.trim()
     if (!prompt) return null
 
@@ -1404,6 +1538,24 @@ export class LlmService {
       ? Math.max(1, Math.min(Math.floor(request.maxTokens), DEFAULT_TITLE_MAX_TOKENS))
       : DEFAULT_TITLE_MAX_TOKENS
     const extraBody = buildTitleGenerationExtraBody(request.provider)
+
+    let requestCost: number | undefined
+    // What the request did, for the log: why a title failed is otherwise invisible.
+    const startedAt = Date.now()
+    const stats = { textChars: 0, thinkingChars: 0, completionTokens: undefined as number | undefined, truncated: false, notices: [] as string[] }
+    const logDetails = (): LogDetails => ({
+      provider: request.provider,
+      model: request.model,
+      maxTokens,
+      reasoningOffRequested: extraBody !== undefined,
+      ms: Date.now() - startedAt,
+      textChars: stats.textChars,
+      thinkingChars: stats.thinkingChars,
+      completionTokens: stats.completionTokens,
+      truncated: stats.truncated,
+      notices: stats.notices.length > 0 ? stats.notices.join(' / ') : undefined,
+      cost: requestCost
+    })
 
     const titleText = await new Promise<string>((resolve, reject) => {
       let settled = false
@@ -1420,10 +1572,20 @@ export class LlmService {
         maxTokens,
         ...(extraBody ? { extraBody } : {}),
         onChunk: (chunk) => {
+          if (chunk.type === 'usage') {
+            requestCost = chunk.usage?.cost ?? requestCost
+            if (chunk.usage && !chunk.usage.estimated) stats.completionTokens = chunk.usage.completionTokens
+          }
+          if (chunk.type === 'thinking' && chunk.content) stats.thinkingChars += chunk.content.length
+          if (chunk.type === 'notice' && chunk.content) {
+            if (chunk.content === TRUNCATED_REPLY_NOTICE) stats.truncated = true
+            else stats.notices.push(chunk.content)
+          }
           if (settled) return
 
           if (chunk.type === 'text' && chunk.content) {
             titleBuffer += chunk.content
+            stats.textChars += chunk.content.length
             return
           }
 
@@ -1439,9 +1601,21 @@ export class LlmService {
           }
         }
       })
-    })
+    }).catch((err: unknown) => {
+      log.error('title', 'Title request failed', { ...logDetails(), ...describeError(err) })
+      throw err
+    }).finally(() => onCost?.(requestCost))
 
     const sanitized = sanitizeGeneratedChatTitle(titleText)
+    if (sanitized) {
+      log.info('title', 'Title generated', { ...logDetails(), titleChars: sanitized.length })
+    } else {
+      log.warn('title', `No title: ${describeEmptyTitle(stats)}`, {
+        ...logDetails(),
+        // How much the model sent (not what), when it was not usable as a title.
+        outputChars: titleText.trim().length || undefined
+      })
+    }
     return sanitized
   }
 

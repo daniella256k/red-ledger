@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { resolveConversationProfile, useContextProfileStore, useConversationStore } from '@/store'
 import { contextRatio, describeCacheUsage, describeContextUsage } from '@/lib/contextUsage'
-import type { Conversation, ContextUsage, Message, ProviderName } from '@/types'
+import type { ChatCost, Conversation, ContextUsage, Message, ProviderName } from '@/types'
 import { reasoningEffortLabel } from '@/lib/reasoningEffort'
+import { describeChatCost } from '@/lib/cost'
+import { LOCAL_PROVIDERS } from '@/lib/providers'
 
 const PROVIDER_LABELS: Record<ProviderName, string> = {
   openai: 'OpenAI',
@@ -108,6 +110,20 @@ export function ChatInfoPopover({ conversation }: { conversation: Conversation }
     setIsOpen(false)
   }
 
+  // Asked for each time it opens, and again when the chat changes while open.
+  const [chatCost, setChatCost] = useState<{ id: string; cost: ChatCost | null } | null>(null)
+  useEffect(() => {
+    if (!isOpen) return
+    let cancelled = false
+    window.redLedger.getChatCost(conversation.id)
+      .then((cost) => { if (!cancelled) setChatCost({ id: conversation.id, cost }) })
+      .catch(() => { if (!cancelled) setChatCost({ id: conversation.id, cost: null }) })
+    return () => { cancelled = true }
+  }, [isOpen, conversation.id, conversation.updatedAt, conversation.title, messages])
+  const cost = chatCost?.id === conversation.id ? chatCost.cost : null
+  const costLines = cost ? describeChatCost(cost) : null
+  const isLocal = LOCAL_PROVIDERS.has(conversation.provider)
+
   const stats = useMemo(() => {
     if (!isOpen) return null
     return {
@@ -188,6 +204,15 @@ export function ChatInfoPopover({ conversation }: { conversation: Conversation }
                   value={`${stats.userMessages} sent | ${stats.assistantMessages} replies`}
                 />
                 <InfoRow label="Tool calls" value={String(stats.toolCalls)} />
+                {costLines ? (
+                  <>
+                    <InfoRow label="Cost" value={costLines.total} />
+                    <InfoRow label="Spent on" value={costLines.parts} />
+                    {costLines.copied && <InfoRow label="Copied replies" value={costLines.copied} />}
+                  </>
+                ) : isLocal && hasMessages ? (
+                  <InfoRow label="Cost" value="Local" />
+                ) : null}
                 <InfoRow label="Attachments" value={String(stats.attachments)} />
                 <InfoRow label="Context profile" value={profileLabel} />
                 <InfoRow label="Workspace" value={conversation.workspacePath ?? 'None'} />

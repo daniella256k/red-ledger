@@ -6,6 +6,7 @@ import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
 import { THINKING_BLOCK_SEPARATOR } from '../../src/lib/thinking'
 import { DEFAULT_CHAT_TITLE, sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
 import { contextRatio, shouldAutoCompact } from '../../src/lib/contextUsage'
+import { describeError, log } from '../lib/log'
 import type {
   CompactStartResult,
   ContextUsage,
@@ -14,6 +15,7 @@ import type {
   LLMRequest,
   Message,
   ProviderName,
+  ReplyCost,
   SavedReasoning,
   Settings,
   StreamChunk,
@@ -39,7 +41,8 @@ const WORKSPACE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'append_file',
 export interface TurnServiceDeps {
   conversations: Pick<ConversationService,
     'getConversation' | 'updateConversation' | 'listMessages' | 'createMessage'
-    | 'updateMessage' | 'deleteMessageBranch' | 'selectBranch' | 'saveReasoning' | 'getSavedReasoning'>
+    | 'updateMessage' | 'deleteMessageBranch' | 'selectBranch' | 'saveReasoning' | 'getSavedReasoning'
+    | 'addOverheadCost'>
   llm: Pick<LlmService, 'orchestrateStream' | 'compactConversation' | 'cancelStream' | 'generateTitle'>
   getSettings: () => Settings
   /** The folder the app has open now; a chat without a folder of its own takes it. */
@@ -74,6 +77,9 @@ interface RunningTurn {
    */
   reasoning: SavedReasoning | null
   reasoningChanged: boolean
+  /** What the reply has cost so far (see LlmService.addRequestCost); saved with it. */
+  cost: ReplyCost | null
+  costChanged: boolean
   updateTimer: ReturnType<typeof setTimeout> | null
   persistTimer: ReturnType<typeof setTimeout> | null
   /** Settles once the turn is over and saved. */
@@ -277,7 +283,15 @@ export class TurnService {
   /** Stops a chat's running turn. What it wrote so far is kept. */
   cancel(conversationId: string): void {
     const turn = this.turns.get(conversationId)
-    if (turn) this.deps.llm.cancelStream(turn.live.turnId)
+    if (!turn) return
+    log.info(`turn:${turn.live.kind}`, 'Stopped', {
+      conversationId,
+      phase: turn.live.phase,
+      textChars: turn.live.content.length,
+      thinkingChars: turn.live.thinking.length || undefined,
+      toolCalls: turn.live.toolCalls.length || undefined
+    })
+    this.deps.llm.cancelStream(turn.live.turnId)
   }
 
   /** Stops every running turn. What each wrote so far is kept. */
@@ -331,6 +345,8 @@ export class TurnService {
       usage: null,
       reasoning: null,
       reasoningChanged: false,
+      cost: null,
+      costChanged: false,
       updateTimer: null,
       persistTimer: null,
       done: Promise.resolve()
@@ -356,7 +372,7 @@ export class TurnService {
     try {
       await this.deps.llm.orchestrateStream(request, turn.live.turnId, sink, runTool)
     } catch (err) {
-      this.notice(turn, 'error', errorMessage(err))
+      this.notice(turn, 'error', errorMessage(err), err)
     } finally {
       this.finishReply(turn)
     }
@@ -365,7 +381,8 @@ export class TurnService {
   private async runCompaction(turn: RunningTurn, request: LLMRequest, auto = false): Promise<void> {
     const { conversationId } = turn.live
     try {
-      const result = await this.deps.llm.compactConversation(request, turn.live.turnId)
+      // Compaction isn't any one reply's: it counts toward the chat's total only.
+      const result = await this.deps.llm.compactConversation(request, turn.live.turnId, (cost) => this.recordOverheadCost(conversationId, cost))
       if (result && !this.closed && this.deps.conversations.getConversation(conversationId)) {
         this.deps.conversations.createMessage({ conversationId, role: 'system', content: result.summary })
         this.recordUsage(conversationId, result.usage)
@@ -376,7 +393,7 @@ export class TurnService {
     } catch (err) {
       this.notice(turn, 'error', auto
         ? `Could not compact the chat automatically: ${asSentence(errorMessage(err))} Compact under the message box tries again.`
-        : `Could not compact the chat: ${errorMessage(err)}`)
+        : `Could not compact the chat: ${errorMessage(err)}`, err)
     } finally {
       this.turns.delete(conversationId)
       this.emitConversation(conversationId)
@@ -441,6 +458,14 @@ export class TurnService {
         }
         break
 
+      case 'cost':
+        if (chunk.cost) {
+          turn.cost = chunk.cost
+          turn.costChanged = true
+          this.schedulePersist(turn)
+        }
+        break
+
       case 'error':
         this.notice(turn, 'error', chunk.error || 'Streaming error')
         break
@@ -448,7 +473,7 @@ export class TurnService {
       case 'done':
         break
     }
-    if (chunk.type !== 'notice' && chunk.type !== 'usage' && chunk.type !== 'done') {
+    if (chunk.type !== 'notice' && chunk.type !== 'usage' && chunk.type !== 'cost' && chunk.type !== 'done') {
       turn.lastChunk = chunk.type
     }
   }
@@ -502,15 +527,17 @@ export class TurnService {
       this.deps.conversations.updateMessage(messageId, {
         content,
         thinking: thinking || undefined,
-        toolCalls: toolCalls.length > 0 ? JSON.stringify(toolCalls) : undefined
+        toolCalls: toolCalls.length > 0 ? JSON.stringify(toolCalls) : undefined,
+        ...(turn.costChanged && turn.cost ? { cost: turn.cost } : {})
       })
+      turn.costChanged = false
       // Written only when a round brought more: each write is the whole reply's.
       if (turn.reasoningChanged) {
         this.deps.conversations.saveReasoning(messageId, turn.reasoning)
         turn.reasoningChanged = false
       }
     } catch (err) {
-      console.warn('[TurnService] Could not save the reply so far:', err)
+      log.warn('turn', 'Could not save the reply so far', describeError(err))
     }
   }
 
@@ -539,7 +566,7 @@ export class TurnService {
           this.persist(turn)
         }
       } catch (err) {
-        this.notice(turn, 'error', `Could not save the reply: ${errorMessage(err)}`)
+        this.notice(turn, 'error', `Could not save the reply: ${errorMessage(err)}`, err)
       }
     }
 
@@ -567,24 +594,18 @@ export class TurnService {
     // exchange: summarizing that again frees almost nothing, because what
     // fills the window is the fixed part (system prompt and tool definitions).
     if (this.onlyExchangeSinceSummary(conversationId)) {
-      this.deps.emit({
-        type: 'notice',
-        conversationId,
-        level: 'warning',
-        message: `This chat used ${Math.round(usedShare * 100)}% of the model's context window right after compacting, so it wasn't compacted again. A bigger context window for this model, or Tools off, leaves more room.`
-      })
+      const message = `This chat used ${Math.round(usedShare * 100)}% of the model's context window right after compacting, so it wasn't compacted again. A bigger context window for this model, or Tools off, leaves more room.`
+      log.warn('turn:compact', message, { conversationId, usedShare })
+      this.deps.emit({ type: 'notice', conversationId, level: 'warning', message })
       return
     }
 
     try {
       this.compact(conversationId, { auto: { usedShare } })
     } catch (err) {
-      this.deps.emit({
-        type: 'notice',
-        conversationId,
-        level: 'warning',
-        message: `This chat is nearly full, but it could not be compacted automatically: ${errorMessage(err)}`
-      })
+      const message = `This chat is nearly full, but it could not be compacted automatically: ${errorMessage(err)}`
+      log.warn('turn:compact', message, { conversationId, usedShare })
+      this.deps.emit({ type: 'notice', conversationId, level: 'warning', message })
     }
   }
 
@@ -614,6 +635,16 @@ export class TurnService {
     }
   }
 
+  /** A compaction or title request's cost (undefined when it reported none), for the chat's total. */
+  private recordOverheadCost(conversationId: string, cost: number | undefined): void {
+    if (this.closed) return
+    try {
+      this.deps.conversations.addOverheadCost(conversationId, cost)
+    } catch {
+      // Display-only; never interrupt the chat for it.
+    }
+  }
+
   private emitConversation(conversationId: string): void {
     if (this.closed) return
     try {
@@ -624,8 +655,26 @@ export class TurnService {
     }
   }
 
-  private notice(turn: RunningTurn, level: 'info' | 'success' | 'warning' | 'error', message: string): void {
-    this.deps.emit({ type: 'notice', conversationId: turn.live.conversationId, level, message })
+  private notice(turn: RunningTurn, level: 'info' | 'success' | 'warning' | 'error', message: string, err?: unknown): void {
+    const { conversationId } = turn.live
+    if (level === 'warning' || level === 'error') {
+      // The page shows it as a pop-up; the log keeps it, with the chat's model.
+      let conversation: { provider?: string; model?: string } | null = null
+      try {
+        conversation = this.deps.conversations.getConversation(conversationId)
+      } catch {
+        // The database may be closing.
+      }
+      log[level === 'error' ? 'error' : 'warn'](`turn:${turn.live.kind}`, message, {
+        conversationId,
+        provider: conversation?.provider,
+        model: conversation?.model,
+        phase: turn.live.phase,
+        toolCalls: turn.live.toolCalls.length || undefined,
+        ...(err !== undefined ? { stack: describeError(err).stack } : {})
+      })
+    }
+    this.deps.emit({ type: 'notice', conversationId, level, message })
   }
 
   private snapshot(turn: RunningTurn): LiveTurn {
@@ -643,22 +692,36 @@ export class TurnService {
     }
 
     void (async () => {
+      let attempt = 0
       try {
         await new Promise((resolve) => setTimeout(resolve, this.titleDelayMs))
         if (this.closed || !isUntitled()) return
 
-        const firstPrompt = this.deps.conversations.listMessages(conversationId)
-          .find((message) => message.role === 'user')?.content.trim()
+        const userMessages = this.deps.conversations.listMessages(conversationId)
+          .filter((message) => message.role === 'user')
+        const firstPrompt = userMessages[0]?.content.trim()
         if (!firstPrompt) return
+        // Naming is tried again on every prompt while the chat is untitled.
+        attempt = userMessages.length
 
-        const generated = await this.deps.llm.generateTitle({ prompt: firstPrompt, provider, model, maxTokens: TITLE_MAX_TOKENS })
+        const generated = await this.deps.llm.generateTitle(
+          { prompt: firstPrompt, provider, model, maxTokens: TITLE_MAX_TOKENS },
+          (cost) => this.recordOverheadCost(conversationId, cost)
+        )
         const title = sanitizeGeneratedChatTitle(generated)
-        if (!title || title === DEFAULT_CHAT_TITLE || this.closed || !isUntitled()) return
+        if (!title || title === DEFAULT_CHAT_TITLE) {
+          log.warn('title', `Chat left as "${DEFAULT_CHAT_TITLE}"`, { conversationId, provider, model, attempt, promptChars: firstPrompt.length })
+          return
+        }
+        if (this.closed || !isUntitled()) return
 
         this.deps.conversations.updateConversation(conversationId, { title })
         this.emitConversation(conversationId)
-      } catch {
+      } catch (err) {
         // The chat keeps its placeholder title.
+        log.warn('title', `Chat left as "${DEFAULT_CHAT_TITLE}" after an error`, {
+          conversationId, provider, model, attempt, error: errorMessage(err)
+        })
       } finally {
         this.titlesInFlight.delete(conversationId)
       }

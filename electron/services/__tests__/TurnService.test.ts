@@ -4,7 +4,7 @@ import { TurnService, type TurnServiceDeps } from '../TurnService'
 import type { StreamSink } from '../LlmService'
 import { sanitizeSettings } from '../SettingsService'
 import { parseStoredToolCalls } from '../../../src/lib/storedToolCalls'
-import type { ContextUsage, LLMRequest, ToolCall, TurnEvent } from '../../../src/types'
+import type { ContextUsage, LLMRequest, ReplyCost, ToolCall, TurnEvent } from '../../../src/types'
 
 /** What a scripted reply can do: stream chunks, run tools, and wait to be stopped. */
 interface ReplyContext {
@@ -29,6 +29,9 @@ class FakeLlm {
   stops = new Map<string, () => void>()
   compactions: Array<{ summary: string; usage: ContextUsage } | null> = []
   requests: LLMRequest[] = []
+  /** What the next compaction and title requests report they cost (undefined: nothing). */
+  compactionCost: number | undefined
+  titleCost: number | undefined
 
   async orchestrateStream(request: LLMRequest, channel: string, sink: StreamSink, runTool: ReplyContext['runTool']) {
     this.requests.push(request)
@@ -39,9 +42,10 @@ class FakeLlm {
     sink.send({ type: 'done' })
   }
 
-  async compactConversation(_request: LLMRequest, channel: string) {
+  async compactConversation(_request: LLMRequest, channel: string, onCost?: (cost: number | undefined) => void) {
     const stop = deferred()
     this.stops.set(channel, stop.resolve)
+    onCost?.(this.compactionCost)
     return this.compactions.shift() ?? null
   }
 
@@ -49,7 +53,8 @@ class FakeLlm {
     this.stops.get(channel)?.()
   }
 
-  async generateTitle() {
+  async generateTitle(_request: unknown, onCost?: (cost: number | undefined) => void) {
+    onCost?.(this.titleCost)
     return 'Generated Title'
   }
 }
@@ -319,6 +324,73 @@ describe('TurnService replies', () => {
 
     release.resolve()
     await turns.whenIdle(chat.id)
+  })
+})
+
+describe('TurnService reply cost', () => {
+  const cost = (total: number, extra: Partial<ReplyCost> = {}): ReplyCost => ({
+    total, requests: 1, costedRequests: 1, modelCost: total, promptTokens: 100, completionTokens: 10, ...extra
+  })
+
+  it('saves the reply\'s latest cost with it', async () => {
+    const { conversations, llm, turns } = setup()
+    const chat = conversations.createConversation({})
+    llm.scripts.set(chat.id, async ({ sink }) => {
+      sink.send({ type: 'cost', cost: cost(0.002) })
+      sink.send({ type: 'text', content: 'Done.' })
+      sink.send({ type: 'cost', cost: cost(0.005, { requests: 2, costedRequests: 2 }) })
+    })
+
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'Hi' })
+    await turns.whenIdle(chat.id)
+
+    const reply = conversations.listMessages(chat.id)[1]
+    expect(reply.cost).toMatchObject({ total: 0.005, requests: 2, costedRequests: 2 })
+    expect(conversations.getChatCost(chat.id)).toMatchObject({ total: 0.005, replies: 1, partial: false })
+  })
+
+  it('keeps what a stopped reply is known to have cost, marked partial', async () => {
+    const { conversations, llm, turns } = setup()
+    const chat = conversations.createConversation({})
+    llm.scripts.set(chat.id, async ({ sink, stopped }) => {
+      sink.send({ type: 'text', content: 'half' })
+      sink.send({ type: 'cost', cost: cost(0.003, { requests: 2, costedRequests: 1, partial: true }) })
+      await stopped
+    })
+
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'Hi' })
+    turns.cancel(chat.id)
+    await turns.whenIdle(chat.id)
+
+    expect(conversations.listMessages(chat.id)[1].cost).toMatchObject({ total: 0.003, partial: true })
+    expect(conversations.getChatCost(chat.id)).toMatchObject({ total: 0.003, partial: true })
+  })
+
+  it('counts title and compaction requests in the chat total, not in any reply', async () => {
+    const { conversations, llm, turns } = setup()
+    const chat = conversations.createConversation({})
+    llm.titleCost = 0.0001
+    llm.compactionCost = 0.004
+    llm.scripts.set(chat.id, async ({ sink }) => {
+      sink.send({ type: 'text', content: 'a' })
+      sink.send({ type: 'cost', cost: cost(0.01) })
+    })
+
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'q' })
+    await turns.whenIdle(chat.id)
+    await vi.waitFor(() => expect(conversations.getConversation(chat.id)?.title).toBe('Generated Title'))
+
+    llm.compactions.push({ summary: 'The summary.', usage: { promptTokens: 30, completionTokens: 0, contextLength: null, estimated: true } })
+    turns.compact(chat.id)
+    await turns.whenIdle(chat.id)
+
+    const reply = conversations.listMessages(chat.id).find((m) => m.role === 'assistant')
+    expect(reply?.cost?.total).toBe(0.01)
+    const total = conversations.getChatCost(chat.id)
+    expect(total?.replyCost).toBe(0.01)
+    expect(total?.overheadCost).toBeCloseTo(0.0041)
+    expect(total?.total).toBeCloseTo(0.0141)
+    expect(total?.partial).toBe(false)
   })
 })
 

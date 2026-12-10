@@ -256,6 +256,61 @@ export interface ContextUsage {
   cacheWriteTokens?: number
   /** Prompt cache use over every request of the reply, when the provider reports it. */
   cache?: CacheUsage
+  /** What this request cost in US dollars, when the provider reports it (OpenRouter's usage.cost). */
+  cost?: number
+}
+
+/**
+ * What one reply cost in US dollars: every model request of its turn (one
+ * per tool round) plus what its generation tools reported. Only reported
+ * figures go in; a reply whose provider reports no cost has none at all.
+ */
+export interface ReplyCost {
+  /** Model requests plus tools. */
+  total: number
+  /** Model requests the reply made. */
+  requests: number
+  /** Of those, how many reported their cost. */
+  costedRequests: number
+  /** What the reported model requests cost. */
+  modelCost: number
+  /** Generation tools by name: calls made, how many reported a cost, and its sum. */
+  tools?: Record<string, { calls: number; costed: number; cost: number }>
+  /** Input tokens over the reported requests. */
+  promptTokens: number
+  /** Output tokens over the reported requests. */
+  completionTokens: number
+  /** Of promptTokens, read from the prompt cache, when the provider says. */
+  cacheReadTokens?: number
+  /** Something was spent whose cost is unknown (a stopped request, a tool that reported none): the total is a floor. */
+  partial?: boolean
+  /** Some of the total is estimated rather than reported. */
+  estimated?: boolean
+  /** Copied from another chat by a fork: shown on the reply, left out of this chat's total. */
+  copied?: boolean
+}
+
+/** Requests a chat made outside its replies (compaction, titles), in US dollars. */
+export interface ChatOverheadCost {
+  total: number
+  requests: number
+  /** Of those, how many reported their cost; fewer means the total is a floor. */
+  costedRequests: number
+}
+
+/** What a chat has cost, every version of every reply included. */
+export interface ChatCost {
+  /** Replies and overhead: everything spent in this chat. */
+  total: number
+  /** Replies made in this chat that have a cost. */
+  replies: number
+  replyCost: number
+  /** Compactions and titles. */
+  overheadCost: number
+  /** Replies a fork copied from the original chat; not in total. */
+  copiedCost: number
+  partial: boolean
+  estimated: boolean
 }
 
 /**
@@ -297,6 +352,8 @@ export interface Message {
   toolCalls?: string     // JSON-serialized ToolCall[]
   timestamp: string      // ISO 8601 system timestamp captured when message was created
   createdAt: number
+  /** What the reply cost, when its provider reported it. */
+  cost?: ReplyCost
 }
 
 export interface CreateMessageInput {
@@ -306,6 +363,7 @@ export interface CreateMessageInput {
   attachments?: Attachment[]
   thinking?: string
   toolCalls?: string
+  cost?: ReplyCost
   /**
    * Where the message goes in the tree. Left out, it continues the branch on
    * screen; null starts a new first message; an id adds it under that message
@@ -485,11 +543,13 @@ export interface StreamChunk {
   /**
    * 'notice' is a non-fatal heads-up for the user (e.g. tool call limit reached).
    * 'usage' carries token counts: per request from providers, once per turn to the renderer.
+   * 'cost' carries the reply's cost so far, after every request and tool that adds to it.
    */
-  type: 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'notice' | 'usage' | 'error' | 'done'
+  type: 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'notice' | 'usage' | 'cost' | 'error' | 'done'
   content?: string
   toolCall?: ToolCall
   usage?: ContextUsage
+  cost?: ReplyCost
   error?: string
 }
 
@@ -703,6 +763,12 @@ export type DrawingSaveResult =
 
 // ─── Toast ───────────────────────────────────────────────────────────────────
 
+/** A pop-up the page showed, for the app's log file. */
+export interface PageLogEntry {
+  level: 'error' | 'warning'
+  message: string
+}
+
 export interface Toast {
   id: string
   type: 'success' | 'error' | 'warning' | 'info'
@@ -733,6 +799,8 @@ export interface RedLedgerAPI {
   listConversations(): Promise<Conversation[]>
   searchConversations(query: string): Promise<Conversation[]>
   getConversation(id: string): Promise<Conversation | null>
+  /** What the chat has cost (null when nothing in it reported a cost). */
+  getChatCost(conversationId: string): Promise<ChatCost | null>
   createConversation(data: Partial<Conversation>): Promise<Conversation>
   updateConversation(id: string, data: Partial<Conversation>): Promise<void>
   deleteConversation(id: string): Promise<void>
@@ -820,6 +888,8 @@ export interface RedLedgerAPI {
   saveStoredImage(blobId: string, name: string): Promise<ImageSaveResult>
   /** Copy a stored image (PNG or JPEG) to the clipboard. */
   copyStoredImage(blobId: string): Promise<void>
+  /** Adds an error or warning the page showed to the app's log file (app.log). */
+  writeLog(entry: PageLogEntry): Promise<void>
 
   onMenuAction(handler: (action: MenuAction) => void): () => void
 }

@@ -115,7 +115,37 @@ describe('database schema versions', () => {
     expect(columns).toContain('replay')
     expect(upgraded.listMessages(chat.id).map((m) => m.content)).toEqual(['q', 'a'])
     expect(upgraded.getSavedReasoning([reply.id]).size).toBe(0)
-    expect(userVersion(path)).toBe(9)
+    expect(userVersion(path)).toBe(upgraded.schemaVersion)
+  })
+
+  it('adds the cost columns to a 1.10 database, whose replies have no cost', () => {
+    const path = dbFile()
+    const service = open(path)
+    const chat = service.createConversation({})
+    service.createMessage({ conversationId: chat.id, role: 'user', content: 'q' })
+    const reply = service.createMessage({ conversationId: chat.id, role: 'assistant', content: 'a' })
+    close(service)
+    // As 1.10 left it: schema 9, no cost columns.
+    withRaw(path, (db) => {
+      db.exec('ALTER TABLE messages DROP COLUMN cost')
+      db.exec('ALTER TABLE conversations DROP COLUMN overhead_cost')
+      db.pragma('user_version = 9')
+    })
+
+    const upgraded = open(path)
+    expect(userVersion(path)).toBe(10)
+    const columns = (table: string) => withRaw(path, (db) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name))
+    expect(columns('messages')).toContain('cost')
+    expect(columns('conversations')).toContain('overhead_cost')
+
+    const messages = upgraded.listMessages(chat.id)
+    expect(messages.map((m) => m.content)).toEqual(['q', 'a'])
+    expect(messages[1].cost).toBeUndefined()
+    expect(upgraded.getChatCost(chat.id)).toBeNull()
+
+    // New replies save theirs.
+    upgraded.updateMessage(reply.id, { cost: { total: 0.01, requests: 1, costedRequests: 1, modelCost: 0.01, promptTokens: 100, completionTokens: 10 } })
+    expect(upgraded.listMessages(chat.id)[1].cost?.total).toBe(0.01)
   })
 
   it('refuses a database from a newer version and leaves it as it was', () => {

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { DEFAULT_MODEL } from '../../../src/lib/providers'
+import { resetLogForTests, setLogForwarder, type ForwardedLogEntry } from '../../lib/log'
 import { SettingsService, isApiKeyReference, sanitizeSettings, type SecretCodec } from '../SettingsService'
 
 describe('sanitizeSettings', () => {
@@ -575,7 +576,8 @@ describe('SettingsService on disk', () => {
 
   it('starts without keys when the key file belongs to another keychain', () => {
     withTempDir((dir) => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const entries: ForwardedLogEntry[] = []
+      setLogForwarder((entry) => entries.push(entry))
       try {
         const path = join(dir, 'settings.json')
         const secretsPath = join(dir, 'api-keys.json')
@@ -585,9 +587,9 @@ describe('SettingsService on disk', () => {
         const service = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec() })
 
         expect(service.getCurrent().tavilyApiKey).toBe('')
-        expect(warn).toHaveBeenCalled()
+        expect(entries).toEqual([expect.objectContaining({ level: 'warn', scope: 'SettingsService', message: 'Could not read saved API keys' })])
       } finally {
-        warn.mockRestore()
+        resetLogForTests()
       }
     })
   })

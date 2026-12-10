@@ -65,6 +65,8 @@ export class CustomToolService {
   private deps: CustomToolServiceDeps
   private registered = new Set<string>()
   private toolsets: CustomToolsetStatus[] = []
+  /** Header values and ${env:...} values of the loaded files, kept out of the log. */
+  private secrets = new Set<string>()
   private reservedKey = ''
   private watcher: FSWatcher | null = null
   private watchTimer: ReturnType<typeof setTimeout> | null = null
@@ -95,6 +97,7 @@ export class CustomToolService {
     this.reservedKey = JSON.stringify(reserved)
     const taken = new Map<string, string>(reserved.map((prefix) => [prefix, 'a connection in Settings']))
     const statuses: CustomToolsetStatus[] = []
+    this.secrets.clear()
 
     for (const file of this.listFiles()) {
       const fallbackName = file.replace(/\.json$/i, '')
@@ -109,6 +112,7 @@ export class CustomToolService {
         }
         taken.set(toolset.prefix, `"${file}"`)
         for (const tool of toolset.tools) this.register(toolset, tool)
+        for (const value of Object.values(toolset.headers)) this.secrets.add(value)
         statuses.push({
           file,
           name: toolset.name,
@@ -175,7 +179,17 @@ export class CustomToolService {
     }
   }
 
+  /** Values to keep out of the log (see `secrets`). */
+  logSecrets(): string[] {
+    return [...this.secrets]
+  }
+
   private expand(text: string): string {
+    const env = this.deps.env ?? process.env
+    for (const match of text.matchAll(/\$\{env:([^}]+)\}/g)) {
+      const value = env[match[1]]
+      if (value) this.secrets.add(value)
+    }
     return expandMcpVariables(text, {
       workspaceFolder: null,
       userHome: homedir(),

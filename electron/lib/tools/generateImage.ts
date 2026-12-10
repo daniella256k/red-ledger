@@ -107,6 +107,7 @@ registerTool({
       title,
       model: generated.model,
       ...(generated.text ? { model_note: generated.text.slice(0, 1000) } : {}),
+      ...(generated.cost !== undefined ? { cost_usd: generated.cost } : {}),
       image: { blobId, mimeType: generated.mimeType }
     }
   }

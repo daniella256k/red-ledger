@@ -39,6 +39,14 @@ export interface GeneratedImageData {
   model: string
   /** Text the model wrote with the picture, when it wrote any. */
   text?: string
+  /** What OpenRouter billed, in US dollars, when its response says (usage.cost). */
+  cost?: number
+}
+
+/** A response's reported cost in US dollars (OpenRouter's `usage.cost`), when it has one. */
+export function costFromResponse(body: unknown): number | undefined {
+  const cost = (body as { usage?: { cost?: unknown } } | null)?.usage?.cost
+  return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined
 }
 
 /** Fails with a message the chat model can act on; `retryable` and `status` reach its tool result. */
@@ -239,11 +247,12 @@ export class ImageGenerationService {
 
     let image: Buffer | null
     let text = ''
+    let cost: number | undefined
     try {
       if (provider === 'openai') {
         image = await this.openAi(post, model, request)
       } else {
-        ({ image, text } = await this.openRouter(post, model, request))
+        ({ image, text, cost } = await this.openRouter(post, model, request))
       }
     } catch (err) {
       throw toGenerationError(err, provider)
@@ -257,7 +266,7 @@ export class ImageGenerationService {
     if (image.length > MAX_IMAGE_BYTES) throw new ImageGenerationError('The image model returned an image too large to keep.')
     const mimeType = sniffImageMimeType(image)
     if (!mimeType) throw new ImageGenerationError('The image model returned data that is not a PNG, JPEG, WebP or GIF image.')
-    return { data: image, mimeType, provider, model, ...(text ? { text } : {}) }
+    return { data: image, mimeType, provider, model, ...(text ? { text } : {}), ...(cost !== undefined ? { cost } : {}) }
   }
 
   private async openAi(
@@ -283,7 +292,7 @@ export class ImageGenerationService {
     post: (path: string, body: Record<string, unknown>) => Promise<{ data: unknown }>,
     model: string,
     request: ImageGenerationRequest
-  ): Promise<{ image: Buffer | null; text: string }> {
+  ): Promise<{ image: Buffer | null; text: string; cost?: number }> {
     const sources = request.sourceImages ?? []
     try {
       const response = await post('/images', {
@@ -297,7 +306,8 @@ export class ImageGenerationService {
           : {})
       })
       const image = imageFromImagesResponse(response.data)
-      if (image) return { image, text: '' }
+      const cost = costFromResponse(response.data)
+      if (image) return { image, text: '', ...(cost !== undefined ? { cost } : {}) }
     } catch (err) {
       // Models served only as chat models with image output aren't on the
       // Images API; anything else (bad key, no credit, rate limit) is final.
@@ -318,7 +328,8 @@ export class ImageGenerationService {
       stream: false,
       ...(request.aspectRatio ? { image_config: { aspect_ratio: request.aspectRatio } } : {})
     })
-    return imageFromChatResponse(response.data)
+    const cost = costFromResponse(response.data)
+    return { ...imageFromChatResponse(response.data), ...(cost !== undefined ? { cost } : {}) }
   }
 }
 

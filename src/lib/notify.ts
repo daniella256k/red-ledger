@@ -10,7 +10,11 @@ import type { Toast } from '@/types'
  */
 
 type ToastData = Omit<Toast, 'id'>
-type Listener = (toast: ToastData) => void
+export interface NotifyOptions {
+  /** Already in the app's log file (the main process logged it), so not sent again. */
+  logged?: boolean
+}
+type Listener = (toast: ToastData, options?: NotifyOptions) => void
 
 let listener: Listener | null = null
 
@@ -19,6 +23,6 @@ export function onNotify(fn: Listener): () => void {
   return () => { listener = null }
 }
 
-export function notify(toast: ToastData): void {
-  if (listener) listener(toast)
+export function notify(toast: ToastData, options?: NotifyOptions): void {
+  if (listener) listener(toast, options)
 }

@@ -9,6 +9,7 @@ import {
   mermaidResultForModel,
   mermaidSyntaxMessage
 } from '../../../src/lib/mermaidDrawing'
+import { describeError, log } from '../log'
 
 /**
  * Shows a Mermaid diagram in the chat. The Mermaid source stays in the call's
@@ -84,7 +85,7 @@ registerTool({
       const blobId = images.save(png.data, 'image/png')
       return { ...result, image: { blobId, mimeType: 'image/png' } }
     } catch (err) {
-      console.warn('[draw_mermaid] Could not render the diagram for the model:', err)
+      log.warn('draw_mermaid', 'Could not render the diagram for the model', describeError(err))
       return result
     }
   }

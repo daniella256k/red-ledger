@@ -1,6 +1,8 @@
 import { useState, useCallback } from 'react'
 import { Copy, Check, RotateCcw, GitFork, Pencil, Trash2, ChevronLeft, ChevronRight, Undo2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import type { ReplyCost } from '@/types'
+import { describeReplyCost, formatCost } from '@/lib/cost'
 
 // ─── Action Descriptor ───────────────────────────────────────────────────────
 
@@ -134,17 +136,36 @@ interface MessageActionsBarProps {
   align: 'left' | 'right'
   /** Set when the message has other versions; the switcher stays visible. */
   branch?: BranchPagerProps
+  /** What the reply cost, shown at the far end with the buttons (on hover or focus). */
+  cost?: ReplyCost
+}
+
+/** A reply's cost, with what went into it in the tooltip. */
+function ReplyCostLabel({ cost }: { cost: ReplyCost }) {
+  const text = formatCost(cost)
+  const details = describeReplyCost(cost)
+  return (
+    <span
+      className="message-actions message-cost"
+      tabIndex={0}
+      title={details}
+      aria-label={`Cost ${text}. ${details.replace(/\n/g, '. ')}`}
+    >
+      {text}
+    </span>
+  )
 }
 
 /**
  * A small row beneath a message bubble: the version switcher, when there is
- * one, then icon-only buttons shown on hover (CSS class `message-row`).
+ * one, then icon-only buttons and the reply's cost, shown on hover or focus
+ * (CSS classes `message-row`, `message-actions-bar`).
  */
-export function MessageActionsBar({ actions, align, branch }: MessageActionsBarProps) {
-  if (actions.length === 0 && !branch) return null
+export function MessageActionsBar({ actions, align, branch, cost }: MessageActionsBarProps) {
+  if (actions.length === 0 && !branch && !cost) return null
 
   return (
-    <div className={`flex items-center gap-1 mt-0.5 ${align === 'right' ? 'flex-row-reverse' : ''}`}>
+    <div className={`message-actions-bar flex items-center gap-1 mt-0.5 ${align === 'right' ? 'flex-row-reverse' : ''} ${cost ? 'self-stretch' : ''}`}>
       {branch && <BranchPager {...branch} />}
       {actions.length > 0 && (
         <div className="message-actions flex items-center gap-0.5">
@@ -163,6 +184,7 @@ export function MessageActionsBar({ actions, align, branch }: MessageActionsBarP
           })}
         </div>
       )}
+      {cost && <ReplyCostLabel cost={cost} />}
     </div>
   )
 }

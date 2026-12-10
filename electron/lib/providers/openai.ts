@@ -11,6 +11,16 @@ import {
   type ReasoningEcho
 } from './base'
 import { registerProvider } from './registry'
+import { describeError, log } from '../log'
+
+/** A base URL's host, for the log (never its path or query). */
+function logHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return '[invalid url]'
+  }
+}
 import type { ReasoningEffort, StreamChunk, ToolCall } from '../../../src/types'
 
 const MAX_429_RETRIES = 3
@@ -448,6 +458,7 @@ export class OpenAIProvider extends BaseLLMProvider {
               'retry-after'
             )
             const retryDelayMs = parseRetryAfterMs(retryAfterHeader) ?? computeBackoffMs(attempt)
+            log.warn('provider', 'Rate limited (429), retrying', { host: logHost(this.baseUrl), model, attempt: attempt + 1, delayMs: retryDelayMs })
             await sleep(retryDelayMs, controller.signal)
             continue
           }
@@ -476,11 +487,34 @@ export class OpenAIProvider extends BaseLLMProvider {
         if (lastDropped) rememberRejection(rejectionKey, lastDropped)
       } catch (err) {
         const status = axios.isAxiosError(err) ? err.response?.status : undefined
+        const apiMessage = axios.isAxiosError(err) && !controller.signal.aborted ? await apiErrorMessage(err) : null
         const group = status === 400 && !controller.signal.aborted
-          ? nextGroupToDrop(requestBody, await apiErrorMessage(err))
+          ? nextGroupToDrop(requestBody, apiMessage)
           : null
         // Nothing optional left to leave out: the 400 is about something else.
-        if (!group) return throwAxiosError(err)
+        if (!group) {
+          if (!controller.signal.aborted) {
+            log.error('provider', 'Request failed', {
+              host: logHost(this.baseUrl),
+              model,
+              ...describeError(err),
+              status,
+              apiError: apiMessage ?? undefined,
+              // Which settings the request carried (names only), and which were left out after earlier 400s.
+              fieldsSent: Object.keys(requestBody).filter((key) => key !== 'messages' && key !== 'tools').join(','),
+              dropped: dropped.length > 0 ? dropped.map((g) => g.name).join(',') : undefined,
+              stack: undefined
+            })
+          }
+          return throwAxiosError(err)
+        }
+        log.warn('provider', `Server rejected the request (400); retrying without its ${group.name} settings`, {
+          host: logHost(this.baseUrl),
+          model,
+          apiError: apiMessage ?? undefined,
+          droppedGroup: group.name,
+          droppedFields: group.fields.filter((field) => field in requestBody).join(',')
+        })
         lastDropped = groupSignature(requestBody, group)
         requestBody = withoutGroup(requestBody, group)
         dropped.push(group)
@@ -556,7 +590,9 @@ export class OpenAIProvider extends BaseLLMProvider {
             const details = data.usage.prompt_tokens_details
             const usageChunk = reportedUsageChunk(data.usage.prompt_tokens, data.usage.completion_tokens, {
               cachedTokens: details?.cached_tokens ?? data.usage.prompt_cache_hit_tokens,
-              cacheWriteTokens: details?.cache_write_tokens
+              cacheWriteTokens: details?.cache_write_tokens,
+              // OpenRouter (and servers that copy it) report each request's cost in US dollars.
+              cost: data.usage.cost
             })
             if (usageChunk) onChunk(usageChunk)
           }
