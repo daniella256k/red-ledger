@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LlmService, MAX_PARALLEL_TOOL_CALLS, MAX_TOOL_CALLS, runWithinLimits, type ToolExecutor, addCacheUsage, addRequestCost, addToolCost, emptyReplyCost, hasReportedCost, buildPastReplyMessages, needsReasoningReplay, buildToolCallBudgetNotice, estimateUsage, fitToolResultsToContext, formatMessageTime, dropOldestToFit } from '../LlmService'
+import { LlmService, MAX_PARALLEL_TOOL_CALLS, MAX_TOOL_CALLS, runWithinLimits, type ToolExecutor, addCacheUsage, addRequestCost, addToolCost, emptyReplyCost, hasReportedCost, buildPastReplyMessages, needsReasoningReplay, buildToolCallBudgetNotice, estimateUsage, fitToolResultsToContext, formatMessageTime, dropOldestToFit, titlePromptText, TITLE_PROMPT_MAX_CHARS } from '../LlmService'
 import { parseStoredToolCalls } from '../../../src/lib/storedToolCalls'
 import { sanitizeSettings } from '../SettingsService'
 import { BaseLLMProvider, readContextLength, reportedUsageChunk } from '../../lib/providers/base'
@@ -1580,5 +1580,26 @@ describe('LlmService live tool call ids', () => {
       .map((c) => ({ ...c.toolCall!, contentOffset: 0 }))
     const replayed = buildPastReplyMessages('', stored, new Set(['dup']))
     expect(replayed[0].tool_calls?.map((tc) => tc.id)).toEqual(callIds)
+  })
+})
+
+describe('titlePromptText', () => {
+  it('sends a short prompt whole, trimmed', () => {
+    expect(titlePromptText('  Plan a trip to Lisbon \n')).toBe('Plan a trip to Lisbon')
+  })
+
+  it('sends at most the first 2,000 characters of a long paste', () => {
+    const paste = 'Why does this fail?\n' + 'ERROR at line 42 of worker.js\n'.repeat(2_000)
+    const sent = titlePromptText(paste)
+    expect(TITLE_PROMPT_MAX_CHARS).toBe(2_000)
+    expect(sent.length).toBeLessThanOrEqual(2_000)
+    expect(sent.length).toBeGreaterThan(1_950)
+    expect(paste.startsWith(sent)).toBe(true)
+  })
+
+  it('never ends on half of an emoji', () => {
+    const prompt = 'a'.repeat(TITLE_PROMPT_MAX_CHARS - 1) + '\u{1F600}' + 'tail'
+    const sent = titlePromptText(prompt)
+    expect(sent).toBe('a'.repeat(TITLE_PROMPT_MAX_CHARS - 1))
   })
 })

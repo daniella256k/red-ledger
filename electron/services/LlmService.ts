@@ -107,6 +107,12 @@ export const TOOL_CALL_WARNING_THRESHOLDS = [25, 40, 50]
 /** Rounds the assistant gets to answer after hitting the limit before the turn is stopped. */
 const MAX_ROUNDS_AFTER_TOOL_LIMIT = 2
 const DEFAULT_TITLE_MAX_TOKENS = 24
+/**
+ * How much of the first message a title request sends. Enough to name the
+ * chat; a long paste (a log, a document) would otherwise be billed in full
+ * just for a few words.
+ */
+export const TITLE_PROMPT_MAX_CHARS = 2_000
 const TITLE_TEMPERATURE = 0.2
 const SEARCH_TOOLS_REQUIRING_API_KEYS = new Set(['web_search', 'org_search'])
 const ORG_SEARCH_TOOL_NAME = 'org_search'
@@ -132,6 +138,12 @@ function buildTitleGenerationExtraBody(provider: ProviderName): Record<string, u
       exclude: true
     }
   }
+}
+
+/** What a title request gave: the title, or null and whether the token limit cut it off. */
+export interface TitleOutcome {
+  title: string | null
+  cutOff: boolean
 }
 
 /** A tool call that ended in an error goes in the log (the model sees it; the user may not). */
@@ -166,6 +178,16 @@ export function describeToolArguments(args: unknown): string | undefined {
     return `${name}:${size}`
   })
   return parts.length > 0 ? parts.join(',') : undefined
+}
+
+/** The part of the first message a title request sends: trimmed, at most TITLE_PROMPT_MAX_CHARS, never half a character. */
+export function titlePromptText(prompt: string): string {
+  const trimmed = prompt.trim()
+  if (trimmed.length <= TITLE_PROMPT_MAX_CHARS) return trimmed
+  let cut = trimmed.slice(0, TITLE_PROMPT_MAX_CHARS)
+  // Don't end on the first half of a surrogate pair (an emoji, say).
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
+  return cut.trimEnd()
 }
 
 /** Why a title request that didn't fail still gave no title, in words for the log. */
@@ -1525,13 +1547,19 @@ export class LlmService {
     return provider.listModels()
   }
 
-  /** `onCost` hears whether the title request reported its cost (undefined when it didn't). */
+  /**
+   * Asks the model for a short chat title. `cutOff` is set when the reply hit
+   * the token limit without a usable title (a model that reasons whether asked
+   * to or not spends the small budget on that). `onCost` hears whether the
+   * request reported its cost (undefined when it didn't).
+   */
   async generateTitle(
     request: TitleGenerationRequest,
     onCost?: (cost: number | undefined) => void
-  ): Promise<string | null> {
-    const prompt = request.prompt.trim()
-    if (!prompt) return null
+  ): Promise<TitleOutcome> {
+    const prompt = titlePromptText(request.prompt)
+    if (!prompt) return { title: null, cutOff: false }
+    const promptCapped = request.prompt.trim().length > prompt.length
 
     const provider = this.createProvider(request.provider)
     const maxTokens = request.maxTokens && Number.isFinite(request.maxTokens)
@@ -1547,6 +1575,8 @@ export class LlmService {
       provider: request.provider,
       model: request.model,
       maxTokens,
+      promptChars: prompt.length,
+      promptCapped: promptCapped || undefined,
       reasoningOffRequested: extraBody !== undefined,
       ms: Date.now() - startedAt,
       textChars: stats.textChars,
@@ -1616,7 +1646,7 @@ export class LlmService {
         outputChars: titleText.trim().length || undefined
       })
     }
-    return sanitized
+    return { title: sanitized, cutOff: !sanitized && stats.truncated }
   }
 
   // ─── Provider Factory ─────────────────────────────────────────────────────

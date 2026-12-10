@@ -32,6 +32,9 @@ class FakeLlm {
   /** What the next compaction and title requests report they cost (undefined: nothing). */
   compactionCost: number | undefined
   titleCost: number | undefined
+  /** What title requests give back, and how many were made. */
+  titleOutcome: { title: string | null; cutOff: boolean } | Error = { title: 'Generated Title', cutOff: false }
+  titleRequests = 0
 
   async orchestrateStream(request: LLMRequest, channel: string, sink: StreamSink, runTool: ReplyContext['runTool']) {
     this.requests.push(request)
@@ -54,8 +57,10 @@ class FakeLlm {
   }
 
   async generateTitle(_request: unknown, onCost?: (cost: number | undefined) => void) {
+    this.titleRequests++
     onCost?.(this.titleCost)
-    return 'Generated Title'
+    if (this.titleOutcome instanceof Error) throw this.titleOutcome
+    return this.titleOutcome
   }
 }
 
@@ -293,6 +298,71 @@ describe('TurnService replies', () => {
 
     await vi.waitFor(() => expect(conversations.getConversation(chat.id)?.title).toBe('Generated Title'))
     expect(events.some((e) => e.type === 'conversation' && e.conversation.title === 'Generated Title')).toBe(true)
+  })
+
+  it("names the chat from the prompt's first words when the title reply was cut off", async () => {
+    const { conversations, llm, turns } = setup()
+    llm.titleOutcome = { title: null, cutOff: true }
+    const chat = conversations.createConversation({})
+
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'Plan a three day trip to Lisbon in March, please' })
+    await turns.whenIdle(chat.id)
+
+    await vi.waitFor(() => expect(conversations.getConversation(chat.id)?.title).toBe('Plan a three day trip to'))
+  })
+
+  it('names the chat from the prompt when the model gave no title without being cut off', async () => {
+    const { conversations, llm, turns } = setup()
+    llm.titleOutcome = { title: null, cutOff: false }
+    const chat = conversations.createConversation({})
+
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'Plan a trip to Lisbon' })
+    await turns.whenIdle(chat.id)
+
+    await vi.waitFor(() => expect(conversations.getConversation(chat.id)?.title).toBe('Plan a trip to Lisbon'))
+  })
+
+  it('names the chat from the prompt when the title request failed', async () => {
+    const { conversations, llm, turns } = setup()
+    llm.titleOutcome = new Error('API error (401): User not found.')
+    const chat = conversations.createConversation({})
+
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'Compare these two lease offers for me' })
+    await turns.whenIdle(chat.id)
+
+    await vi.waitFor(() => expect(conversations.getConversation(chat.id)?.title).toBe('Compare these two lease offers for'))
+  })
+
+  it('names a chat whose first message is only attachments after the first file', async () => {
+    const { conversations, llm, turns } = setup()
+    const chat = conversations.createConversation({})
+
+    turns.start({
+      conversationId: chat.id,
+      kind: 'send',
+      content: '',
+      attachments: [{ name: 'lease.pdf', content: 'terms' }, { name: 'notes.txt', content: 'n' }]
+    })
+    await turns.whenIdle(chat.id)
+
+    await vi.waitFor(() => expect(conversations.getConversation(chat.id)?.title).toBe('lease.pdf and 1 more'))
+    expect(llm.titleRequests).toBe(0)
+  })
+
+  it('asks for a title on the first message only', async () => {
+    const { conversations, llm, turns } = setup()
+    const chat = conversations.createConversation({})
+
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'First question' })
+    await turns.whenIdle(chat.id)
+    await vi.waitFor(() => expect(conversations.getConversation(chat.id)?.title).toBe('Generated Title'))
+    // Renamed back by hand: a later message still doesn't ask again.
+    conversations.updateConversation(chat.id, { title: 'New Chat' })
+    turns.start({ conversationId: chat.id, kind: 'send', content: 'Follow-up question' })
+    await turns.whenIdle(chat.id)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(llm.titleRequests).toBe(1)
   })
 
   it('reports a failed request and still finishes the turn', async () => {

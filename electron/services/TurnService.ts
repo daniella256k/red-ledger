@@ -4,7 +4,7 @@ import type { ConversationService } from './ConversationService'
 import type { LlmService } from './LlmService'
 import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
 import { THINKING_BLOCK_SEPARATOR } from '../../src/lib/thinking'
-import { DEFAULT_CHAT_TITLE, sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
+import { DEFAULT_CHAT_TITLE, fallbackChatTitle, sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
 import { contextRatio, shouldAutoCompact } from '../../src/lib/contextUsage'
 import { describeError, log } from '../lib/log'
 import type {
@@ -241,7 +241,8 @@ export class TurnService {
 
     turn.done = this.runReply(turn, llmRequest, runTool)
     this.emitConversation(conversationId)
-    this.maybeNameChat(conversationId, provider, model)
+    // Named once, from the first message; a chat the model couldn't name is not asked again.
+    if (isFirstMessage) this.maybeNameChat(conversationId, provider, model)
 
     return conversations.listMessages(conversationId)
   }
@@ -681,7 +682,12 @@ export class TurnService {
     return { ...turn.live, toolCalls: [...turn.live.toolCalls] }
   }
 
-  /** Names a chat still called "New Chat" after its first prompt. Best-effort. */
+  /**
+   * Names a chat still called "New Chat" after its first prompt, once. When
+   * the model gives no title for any reason (cut off, empty, an error), the
+   * prompt's first words are the title instead (or the first attachment's
+   * name), so no chat is left as "New Chat".
+   */
   private maybeNameChat(conversationId: string, provider: ProviderName, model: string): void {
     if (this.titlesInFlight.has(conversationId)) return
     this.titlesInFlight.add(conversationId)
@@ -692,35 +698,48 @@ export class TurnService {
     }
 
     void (async () => {
-      let attempt = 0
       try {
         await new Promise((resolve) => setTimeout(resolve, this.titleDelayMs))
         if (this.closed || !isUntitled()) return
 
-        const userMessages = this.deps.conversations.listMessages(conversationId)
-          .filter((message) => message.role === 'user')
-        const firstPrompt = userMessages[0]?.content.trim()
-        if (!firstPrompt) return
-        // Naming is tried again on every prompt while the chat is untitled.
-        attempt = userMessages.length
+        const firstMessage = this.deps.conversations.listMessages(conversationId)
+          .find((message) => message.role === 'user')
+        if (!firstMessage) return
+        const firstPrompt = firstMessage.content.trim()
 
-        const generated = await this.deps.llm.generateTitle(
-          { prompt: firstPrompt, provider, model, maxTokens: TITLE_MAX_TOKENS },
-          (cost) => this.recordOverheadCost(conversationId, cost)
-        )
-        const title = sanitizeGeneratedChatTitle(generated)
-        if (!title || title === DEFAULT_CHAT_TITLE) {
-          log.warn('title', `Chat left as "${DEFAULT_CHAT_TITLE}"`, { conversationId, provider, model, attempt, promptChars: firstPrompt.length })
-          return
+        let title: string | null = null
+        let why = 'the message has no text to ask about'
+        if (firstPrompt) {
+          try {
+            const outcome = await this.deps.llm.generateTitle(
+              { prompt: firstPrompt, provider, model, maxTokens: TITLE_MAX_TOKENS },
+              (cost) => this.recordOverheadCost(conversationId, cost)
+            )
+            title = sanitizeGeneratedChatTitle(outcome.title)
+            if (title === DEFAULT_CHAT_TITLE) title = null
+            why = outcome.cutOff ? 'the title reply was cut off' : 'the model gave no title'
+          } catch (err) {
+            // LlmService logged the request's failure; this says what became of the chat.
+            why = `the title request failed: ${errorMessage(err)}`
+          }
         }
         if (this.closed || !isUntitled()) return
+
+        if (!title) {
+          title = fallbackChatTitle(firstPrompt, (firstMessage.attachments ?? []).map((a) => a.name))
+          if (!title) {
+            log.warn('title', `Chat left as "${DEFAULT_CHAT_TITLE}": nothing in the first message to name it from`, { conversationId, provider, model })
+            return
+          }
+          log.info('title', `Named from the first message (${why})`, { conversationId, provider, model, titleChars: title.length })
+        }
 
         this.deps.conversations.updateConversation(conversationId, { title })
         this.emitConversation(conversationId)
       } catch (err) {
-        // The chat keeps its placeholder title.
+        // Reading or saving the chat failed (the database may be closing).
         log.warn('title', `Chat left as "${DEFAULT_CHAT_TITLE}" after an error`, {
-          conversationId, provider, model, attempt, error: errorMessage(err)
+          conversationId, provider, model, error: errorMessage(err)
         })
       } finally {
         this.titlesInFlight.delete(conversationId)
