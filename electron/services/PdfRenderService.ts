@@ -2,7 +2,7 @@ import { BrowserWindow } from 'electron'
 import { Marked } from 'marked'
 import temmlCss from 'temml/dist/Temml-Local.css?raw'
 import { mathExtension } from '../../src/lib/markdownMath'
-import { fenceLanguage, highlightCode } from '../../src/lib/codeHighlight'
+import { fenceLanguage, highlightCode, loadGrammarsFor } from '../../src/lib/codeHighlight'
 import { blockNavigation, offlineSession } from './offlineSession'
 
 interface RenderMarkdownPdfOptions {
@@ -85,9 +85,15 @@ const MATH_CSS = temmlCss.replace(/@font-face\s*\{[^}]*\}/g, '') + `
     }
 `
 
-/** Markdown to the HTML body of a PDF. */
-function markdownToPdfHtml(markdown: string): string {
-  return pdfMarked.parse(markdown) as string
+/** Markdown to the HTML body of a PDF, once every grammar its code needs has loaded. */
+async function markdownToPdfHtml(markdown: string): Promise<string> {
+  const tokens = pdfMarked.lexer(markdown)
+  const grammars: (string | undefined)[] = []
+  pdfMarked.walkTokens(tokens, (token) => {
+    if (token.type === 'code') grammars.push(fenceLanguage(token.lang)?.grammar)
+  })
+  await loadGrammarsFor(grammars)
+  return pdfMarked.parser(tokens)
 }
 
 function buildDocumentHtml(contentHtml: string, title: string): string {
@@ -184,7 +190,7 @@ export async function renderMarkdownToPdf(
   options: RenderMarkdownPdfOptions = {}
 ): Promise<Buffer> {
   const title = options.title?.trim() || 'Document'
-  const markdownHtml = markdownToPdfHtml(markdown)
+  const markdownHtml = await markdownToPdfHtml(markdown)
   const documentHtml = buildDocumentHtml(markdownHtml, title)
 
   // The page needs no script, no network and no navigation. Raw HTML is

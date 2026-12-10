@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect, useCallback } from 'react'
+import { useMemo, useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight, ChevronUp, FoldVertical, Paperclip } from 'lucide-react'
 import type { Attachment, ImageAttachment, Message, ToolCall } from '@/types'
 import { ToolCallBurst } from './ToolCallBurst'
@@ -11,6 +11,7 @@ import { generatedVideoOf, type GeneratedVideo } from '@/lib/toolVideos'
 import { VideoFigure } from './VideoFigure'
 import { burstSummaryText, groupToolRuns } from '@/lib/toolDisplay'
 import { copyCodeOnClick, renderCodeBlock, renderMarkdown, splitFencedCode } from '@/lib/markdown'
+import { grammarLoadVersion, subscribeGrammarLoads } from '@/lib/codeHighlight'
 import {
   MessageActionsBar,
   useCopyAction,
@@ -199,6 +200,8 @@ export function MessageBubble({
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [isCollapseToggleHovered, setIsCollapseToggleHovered] = useState(false)
   const editTextareaRef = useRef<HTMLTextAreaElement>(null)
+  // A code block in a grammar still loading renders plain; render again once it has.
+  const grammarVersion = useSyncExternalStore(subscribeGrammarLoads, grammarLoadVersion)
 
   // Parse tool calls from JSON string if present
   const toolCalls = useMemo<ToolCall[]>(() => {
@@ -221,7 +224,8 @@ export function MessageBubble({
 
   const segments = useMemo(
     () => groupSegments(buildSegments(message.content, toolCalls, !!isStreaming)),
-    [message.content, toolCalls, isStreaming]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- grammarVersion: a lazy grammar loaded, so its blocks can now be highlighted
+    [message.content, toolCalls, isStreaming, grammarVersion]
   )
 
   const assistantCopyText = useMemo(() => {

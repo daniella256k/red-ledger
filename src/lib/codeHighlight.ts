@@ -1,11 +1,11 @@
 import hljs from 'highlight.js/lib/core'
+import type { LanguageFn } from 'highlight.js'
 import bash from 'highlight.js/lib/languages/bash'
 import c from 'highlight.js/lib/languages/c'
 import cpp from 'highlight.js/lib/languages/cpp'
 import csharp from 'highlight.js/lib/languages/csharp'
 import css from 'highlight.js/lib/languages/css'
 import diff from 'highlight.js/lib/languages/diff'
-import dockerfile from 'highlight.js/lib/languages/dockerfile'
 import go from 'highlight.js/lib/languages/go'
 import ini from 'highlight.js/lib/languages/ini'
 import java from 'highlight.js/lib/languages/java'
@@ -14,7 +14,6 @@ import json from 'highlight.js/lib/languages/json'
 import latex from 'highlight.js/lib/languages/latex'
 import lua from 'highlight.js/lib/languages/lua'
 import markdown from 'highlight.js/lib/languages/markdown'
-import powershell from 'highlight.js/lib/languages/powershell'
 import python from 'highlight.js/lib/languages/python'
 import rust from 'highlight.js/lib/languages/rust'
 import sql from 'highlight.js/lib/languages/sql'
@@ -30,14 +29,67 @@ import yaml from 'highlight.js/lib/languages/yaml'
 //
 // A block with no language, or one not listed here, stays plain text: the
 // highlighter's auto-detection guesses wrong too often on short snippets.
+//
+// The common grammars are bundled; the rest (LAZY_GRAMMARS) are loaded on
+// first use, each from a chunk of its own. Until one has loaded, its blocks
+// show as plain text; subscribeGrammarLoads tells the chat when to render
+// them again, and write_pdf waits for them with loadGrammarsFor.
 
 const GRAMMARS = {
-  bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json,
-  latex, lua, markdown, powershell, python, rust, sql, typescript, xml, yaml
+  bash, c, cpp, csharp, css, diff, go, ini, java, javascript, json,
+  latex, lua, markdown, python, rust, sql, typescript, xml, yaml
 }
-type Grammar = keyof typeof GRAMMARS
 
 for (const [name, grammar] of Object.entries(GRAMMARS)) hljs.registerLanguage(name, grammar)
+
+interface LazyGrammar {
+  load: () => Promise<{ default: LanguageFn }>
+  /** Grammars it embeds as sublanguages, registered before it. */
+  deps?: readonly string[]
+}
+
+/** Grammars loaded on first use. Each import() is its own chunk. */
+const LAZY_GRAMMARS: Record<string, LazyGrammar> = {
+  kotlin: { load: () => import('highlight.js/lib/languages/kotlin') },
+  haskell: { load: () => import('highlight.js/lib/languages/haskell') },
+  erlang: { load: () => import('highlight.js/lib/languages/erlang') },
+  elixir: { load: () => import('highlight.js/lib/languages/elixir') },
+  scala: { load: () => import('highlight.js/lib/languages/scala') },
+  // Embeds 'mojolicious' after __END__; that grammar is not included, so
+  // those sections stay plain.
+  perl: { load: () => import('highlight.js/lib/languages/perl') },
+  php: { load: () => import('highlight.js/lib/languages/php') },
+  // Embeds xml (the page) and php (inside <?php ... ?>).
+  'php-template': { load: () => import('highlight.js/lib/languages/php-template'), deps: ['xml', 'php'] },
+  r: { load: () => import('highlight.js/lib/languages/r') },
+  // Embeds bash (RUN instructions).
+  dockerfile: { load: () => import('highlight.js/lib/languages/dockerfile'), deps: ['bash'] },
+  powershell: { load: () => import('highlight.js/lib/languages/powershell') },
+  cmake: { load: () => import('highlight.js/lib/languages/cmake') }
+}
+
+/**
+ * Fence words highlight.js resolves to another grammar by its own aliases.
+ * Zig has no grammar of its own; C++'s is close enough for its keywords,
+ * strings, numbers and comments.
+ */
+const HLJS_ALIASES: Record<string, readonly string[]> = {
+  cpp: ['zig']
+}
+
+for (const [languageName, aliases] of Object.entries(HLJS_ALIASES)) {
+  // Order does not matter: getLanguage resolves an alias when it is used.
+  hljs.registerAliases([...aliases], { languageName })
+}
+
+const HLJS_ALIAS_NAMES = new Set(Object.values(HLJS_ALIASES).flat())
+
+/** A grammar name highlight.js knows, now or once its lazy grammar loads. */
+export type Grammar = string
+
+function isGrammar(word: string): boolean {
+  return Object.hasOwn(GRAMMARS, word) || Object.hasOwn(LAZY_GRAMMARS, word) || HLJS_ALIAS_NAMES.has(word)
+}
 
 /** Fence word (lowercase) to grammar. Every grammar's own name also works. */
 const ALIASES: Record<string, Grammar> = {
@@ -58,7 +110,78 @@ const ALIASES: Record<string, Grammar> = {
   toml: 'ini', cfg: 'ini', conf: 'ini',
   patch: 'diff',
   html: 'xml', htm: 'xml', svg: 'xml', xhtml: 'xml',
-  tex: 'latex'
+  tex: 'latex',
+  kt: 'kotlin', kts: 'kotlin',
+  hs: 'haskell',
+  erl: 'erlang',
+  ex: 'elixir', exs: 'elixir',
+  pl: 'perl', pm: 'perl',
+  'cmake.in': 'cmake'
+}
+
+// ─── Lazy grammars ──────────────────────────────────────────────────────────
+
+/** One per lazy grammar asked for, kept once settled: true if it registered. */
+const loading = new Map<string, Promise<boolean>>()
+const loadListeners = new Set<() => void>()
+let loadVersion = 0
+
+/** Whether a grammar can be highlighted with now, its sublanguages included. */
+function grammarReady(name: string): boolean {
+  if (!hljs.getLanguage(name)) return false
+  return (LAZY_GRAMMARS[name]?.deps ?? []).every(grammarReady)
+}
+
+/**
+ * Register a grammar, its sublanguages first; resolves to whether it can be
+ * used. Already registered: nothing is loaded. A failed import leaves the
+ * grammar unregistered (its blocks stay plain) and is not retried.
+ */
+export function ensureGrammar(name: string): Promise<boolean> {
+  if (grammarReady(name)) return Promise.resolve(true)
+  const pending = loading.get(name)
+  if (pending) return pending
+
+  const lazy = LAZY_GRAMMARS[name]
+  if (!lazy) return Promise.resolve(false)
+
+  const promise = (async () => {
+    try {
+      const deps = await Promise.all((lazy.deps ?? []).map(ensureGrammar))
+      if (!deps.every(Boolean)) return false
+      if (!hljs.getLanguage(name)) {
+        const module = await lazy.load()
+        // CommonJS through Node's ESM loader can nest the export one level deeper.
+        const grammar = (module.default as unknown as { default?: LanguageFn }).default ?? module.default
+        hljs.registerLanguage(name, grammar)
+      }
+      loadVersion++
+      for (const listener of loadListeners) listener()
+      return true
+    } catch (error) {
+      if (import.meta.env.DEV) console.error(`[codeHighlight] could not load the ${name} grammar`, error)
+      return false
+    }
+  })()
+  loading.set(name, promise)
+  return promise
+}
+
+/** Load every grammar the given fence languages need; for output rendered once, like a PDF. */
+export async function loadGrammarsFor(grammars: Iterable<Grammar | undefined>): Promise<void> {
+  const names = new Set([...grammars].filter((g): g is Grammar => !!g))
+  await Promise.all([...names].map(ensureGrammar))
+}
+
+/** Call `listener` whenever a lazy grammar finishes loading; returns the unsubscribe. */
+export function subscribeGrammarLoads(listener: () => void): () => void {
+  loadListeners.add(listener)
+  return () => { loadListeners.delete(listener) }
+}
+
+/** Changes whenever a lazy grammar loads, so renders that showed plain text can redo it. */
+export function grammarLoadVersion(): number {
+  return loadVersion
 }
 
 /** Short fence words shown by their full name; any other word is its own label. */
@@ -100,7 +223,7 @@ export interface FenceLanguage {
 export function fenceLanguage(info: string | undefined): FenceLanguage | undefined {
   const word = (info ?? '').trim().split(/\s/, 1)[0].toLowerCase().slice(0, LABEL_MAX_CHARS)
   if (!word) return undefined
-  const grammar = word in GRAMMARS ? word as Grammar : ALIASES[word]
+  const grammar = isGrammar(word) ? word : Object.hasOwn(ALIASES, word) ? ALIASES[word] : undefined
   return {
     label: escapeHtml(LABELS[word] ?? word),
     classToken: word.replace(/[^a-z0-9+#-]/g, ''),
@@ -183,6 +306,11 @@ function highlightOpen(code: string, grammar: Grammar): string {
  */
 export function highlightCode(code: string, grammar: Grammar | undefined, streaming = false): string {
   if (!grammar || overLimit(code)) return escapeHtml(code)
+  if (!grammarReady(grammar)) {
+    // Plain until it loads; subscribeGrammarLoads then asks for a new render.
+    void ensureGrammar(grammar)
+    return escapeHtml(code)
+  }
   return streaming ? highlightOpen(code, grammar) : highlightCached(code, grammar)
 }
 
