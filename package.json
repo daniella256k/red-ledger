@@ -63,6 +63,7 @@
     "eslint": "^10.13.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "lucide-react": "^1.59.0",
+    "mermaid": "12.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-resizable-panels": "^4.14.6",

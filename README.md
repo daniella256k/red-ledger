@@ -118,6 +118,7 @@ The LLM can invoke these tools during a conversation:
 | `wiki_search` | Search Wikipedia for article summaries |
 | `fetch_url` | Fetch and parse a full webpage by URL (includes extracted `links` for navigation) |
 | `draw_svg` | Draw an SVG picture, diagram or chart, shown in the chat with buttons to copy or save it as SVG or PNG. Models with Vision are shown the rendered drawing so they can check it |
+| `draw_mermaid` | Draw a flowchart, sequence, class, state or ER diagram, gantt chart, pie chart, mindmap or timeline from Mermaid source, rendered offline and shown like a `draw_svg` drawing. Syntax errors go back to the model with Mermaid's message and line so it can fix them; models with Vision are shown the rendered diagram |
 | `generate_image` | Make or edit a picture with an image model (Nano Banana or GPT Image through OpenRouter, or GPT Image through OpenAI). Off until turned on under Settings > Images and Video; uses that provider's API key. Models with Vision are shown the result |
 | `generate_video` | Make a short clip with an OpenRouter video model (FLUX 3.1 Video by default; Veo, Seedance, Wan and others). Off until turned on under Settings > Images and Video, where resolution, quality, longest clip and sound are set; uses the OpenRouter API key. Can start from a picture. Stills of each clip are kept as images; models with Vision are shown them |
 

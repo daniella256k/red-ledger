@@ -1,11 +1,11 @@
 import type { ImageGenerationProvider, ImageModelInfo, Settings, ToolCall } from '../types'
 import { BLOB_ID_PATTERN } from './attachments'
-import { DRAW_SVG_TOOL, drawingTitle } from './svgDrawing'
+import { DRAW_MERMAID_TOOL, DRAW_SVG_TOOL, diagramTitle, drawingTitle } from './svgDrawing'
 import { GENERATE_VIDEO_TOOL, formatSeconds, videoFramesOf, videoTitle } from './toolVideos'
 
 /**
  * Images that tool calls produce (generate_image's pictures, and draw_svg's
- * drawings rendered as PNG): how a result carries one, how the model refers
+ * and draw_mermaid's drawings rendered as PNG): how a result carries one, how the model refers
  * to one, and how the chat reads one back. Pure, so the main process, the
  * chat and the tests share it.
  */
@@ -13,7 +13,7 @@ import { GENERATE_VIDEO_TOOL, formatSeconds, videoFramesOf, videoTitle } from '.
 export const GENERATE_IMAGE_TOOL = 'generate_image'
 
 /** Tools whose results can carry images (or a clip's frames) for the model to look at. */
-export const IMAGE_RESULT_TOOLS = new Set([GENERATE_IMAGE_TOOL, DRAW_SVG_TOOL, GENERATE_VIDEO_TOOL])
+export const IMAGE_RESULT_TOOLS = new Set([GENERATE_IMAGE_TOOL, DRAW_SVG_TOOL, DRAW_MERMAID_TOOL, GENERATE_VIDEO_TOOL])
 
 export const IMAGE_GENERATION_PROVIDERS: readonly ImageGenerationProvider[] = ['openrouter', 'openai']
 
@@ -159,6 +159,7 @@ export function toolResultImages(toolCall: ToolCall): Array<{ image: ToolResultI
 /** How the tool images message names one image. */
 export function toolImageLabel(toolCall: ToolCall): string {
   if (toolCall.name === DRAW_SVG_TOOL) return `draw_svg "${drawingTitle(toolCall.arguments?.title)}", rendered as PNG:`
+  if (toolCall.name === DRAW_MERMAID_TOOL) return `draw_mermaid "${diagramTitle(toolCall.arguments?.title)}", rendered as PNG:`
   const title = imageTitle(toolCall.arguments?.title)
   const image = toolResultImage(toolCall)
   const id = image ? ` (image_id: ${imageIdFor(image.blobId)})` : ''

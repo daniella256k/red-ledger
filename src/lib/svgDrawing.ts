@@ -3,10 +3,13 @@ import type { ToolCall } from '../types'
 /**
  * The draw_svg tool's shared, pure parts: checking what the model sent (main
  * process) and reading a drawing back out of a stored tool call (the chat).
- * No DOM here, so both sides and the tests can use it.
+ * No DOM here, so both sides and the tests can use it. draw_mermaid's
+ * drawings are read back here too; its own checks are in mermaidDrawing.ts.
  */
 
 export const DRAW_SVG_TOOL = 'draw_svg'
+/** Renders Mermaid source to SVG; the chat shows the result as a draw_svg drawing. */
+export const DRAW_MERMAID_TOOL = 'draw_mermaid'
 /** Longest SVG source one call may send. */
 export const MAX_SVG_CHARS = 200_000
 
@@ -16,6 +19,7 @@ export interface SvgDrawing {
 }
 
 const DEFAULT_TITLE = 'Drawing'
+const DEFAULT_DIAGRAM_TITLE = 'Diagram'
 /** Elements the chat removes before drawing; the model is told, so it doesn't rely on them. */
 const UNSUPPORTED_ELEMENTS = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed'])
 
@@ -157,14 +161,28 @@ export function drawingFileName(title: string): string {
 }
 
 /**
- * The drawing a tool call carries, when it is a draw_svg call that did not
- * fail. A call still running counts: its arguments are already complete.
+ * The drawing a tool call carries, when it is a drawing call that did not
+ * fail. A draw_svg call still running counts: its arguments are already
+ * complete. A draw_mermaid call has one only once it finishes, since the SVG
+ * is what its result holds (its arguments hold the Mermaid source).
  */
 export function svgDrawingOf(toolCall: ToolCall): SvgDrawing | null {
+  const result = toolCall.result
+  if (result && typeof result === 'object' && 'error' in result) return null
+
+  if (toolCall.name === DRAW_MERMAID_TOOL) {
+    const svg = result && typeof result === 'object' ? (result as { svg?: unknown }).svg : undefined
+    if (typeof svg !== 'string' || !svg.trim()) return null
+    return { title: drawingTitle(toolCall.arguments?.title, DEFAULT_DIAGRAM_TITLE), svg }
+  }
+
   if (toolCall.name !== DRAW_SVG_TOOL) return null
   const svg = toolCall.arguments?.svg
   if (typeof svg !== 'string' || !svg.trim()) return null
-  const result = toolCall.result
-  if (result && typeof result === 'object' && 'error' in result) return null
   return { title: drawingTitle(toolCall.arguments.title), svg }
+}
+
+/** A draw_mermaid diagram's title, cut to one short line. */
+export function diagramTitle(raw: unknown): string {
+  return drawingTitle(raw, DEFAULT_DIAGRAM_TITLE)
 }

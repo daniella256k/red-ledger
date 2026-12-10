@@ -16,7 +16,7 @@ registerTool({
     type: 'function',
     function: {
       name: DRAW_SVG_TOOL,
-      description: 'Draw a picture, diagram or chart for the user as SVG. The drawing appears in the chat at the point of the call, where the user can copy or save it as SVG or PNG. '
+      description: 'Draw a picture, diagram or chart for the user as SVG. For flowcharts, sequence diagrams and other structured diagrams that Mermaid can lay out, use draw_mermaid instead. The drawing appears in the chat at the point of the call, where the user can copy or save it as SVG or PNG. '
         + 'If you can see images, the rendered drawing is shown to you after the tool results, so check it and fix anything that overlaps, is cut off or reads badly. Either way, lay it out carefully: keep everything inside the viewBox and leave room for text. '
         + 'It is shown as a static image on a light background: no scripts, no <foreignObject>, no external images, fonts or stylesheets (use generic font families such as sans-serif, serif, monospace). '
         + 'Do not repeat the SVG source in your reply. To change a drawing, call this again with the complete updated SVG. '

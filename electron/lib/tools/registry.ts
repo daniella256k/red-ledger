@@ -3,6 +3,7 @@ import type { ToolDefinition } from '../providers/base'
 import type { ToolCall } from '../../../src/types'
 import type { WorkspaceService } from '../../services/WorkspaceService'
 import { parseMcpToolName } from '../../../src/lib/mcpConfig'
+import type { MermaidSyntaxError } from '../../../src/lib/mermaidDrawing'
 
 /**
  * Tool registry — maps tool names to definitions + executors.
@@ -28,6 +29,21 @@ export interface ToolContext {
   signal?: AbortSignal
   /** Images for tools that make or use them; absent where there is no chat to keep them in. */
   images?: ToolImages
+  /** Renders diagram source to SVG (draw_mermaid); absent where there is no window to render in. */
+  diagrams?: ToolDiagrams
+}
+
+/** What draw_mermaid gets from the turn it runs in. */
+export interface ToolDiagrams {
+  /**
+   * Mermaid source as SVG, with the diagram type Mermaid read; or the parse
+   * error Mermaid reported. Rejects when rendering itself fails (timed out,
+   * Mermaid missing from the build).
+   */
+  renderMermaid(source: string): Promise<
+    | { ok: true; svg: string; diagramType: string }
+    | { ok: false; syntaxError: MermaidSyntaxError }
+  >
 }
 
 /** A stored image a tool made or reads. */

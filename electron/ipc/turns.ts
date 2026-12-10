@@ -1,8 +1,9 @@
 import { BrowserWindow } from 'electron'
 import { TurnService } from '../services/TurnService'
 import { executeTool } from '../lib/tools/executor'
-import type { ToolImages } from '../lib/tools/registry'
+import type { ToolDiagrams, ToolImages } from '../lib/tools/registry'
 import { rasterizeSvg } from '../services/SvgRasterizer'
+import { renderMermaid } from '../services/MermaidRenderer'
 import { extractVideoFrames } from '../services/VideoFrames'
 import { getWorkspaceService } from './fs'
 import { getConversationService } from './db'
@@ -83,10 +84,11 @@ export function registerTurnHandlers(deps: {
         renderSvg: (svg: string) => rasterizeSvg(svg),
         videoFrames: (blobId: string, count: number) => extractVideoFrames(blobId, count)
       }
+      const diagrams: ToolDiagrams = { renderMermaid }
       return (toolCall, signal, options) => {
         const win = deps.getWindow()
         const images: ToolImages = { ...imageStore, shownToModel: options?.imagesShownToModel === true }
-        return executeTool(toolCall, { win: win && !win.isDestroyed() ? win : null, workspace, signal, images })
+        return executeTool(toolCall, { win: win && !win.isDestroyed() ? win : null, workspace, signal, images, diagrams })
       }
     },
     getProfileName: (profileId) => {

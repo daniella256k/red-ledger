@@ -48,7 +48,7 @@ type Segment =
 
 /**
  * What the reply shows: text blocks, runs of consecutive tool calls as one
- * burst, and each draw_svg drawing as a figure of its own.
+ * burst, and each draw_svg or draw_mermaid drawing as a figure of its own.
  */
 type DisplaySegment =
   | Extract<Segment, { kind: 'text' }>
@@ -155,8 +155,9 @@ function buildSegments(content: string, toolCalls: ToolCall[]): Segment[] {
 
 function groupSegments(segments: Segment[]): DisplaySegment[] {
   // A drawing is content, not a step: it stays out of the bursts around it.
-  // A draw_svg call that failed has no drawing and shows as an ordinary call.
-  // So is a generated image or clip, once its call has finished.
+  // So is a generated image or clip, once its call has finished. A drawing
+  // call that failed (or a draw_mermaid call still rendering) has no drawing
+  // and shows as an ordinary call.
   const isFigure = (toolCall: ToolCall) =>
     !!svgDrawingOf(toolCall) || !!generatedImageOf(toolCall) || !!generatedVideoOf(toolCall)
   return groupToolRuns(segments, (seg) => (seg.kind === 'tool' && !isFigure(seg.toolCall) ? seg.toolCall : undefined))

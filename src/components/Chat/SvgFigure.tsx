@@ -16,12 +16,12 @@ type Action = 'copySvg' | 'copyImage' | 'saveSvg' | 'savePng'
 
 interface SvgFigureProps {
   drawing: SvgDrawing
-  /** The draw_svg call the drawing came from; shown as a plain tool line if it can't be drawn. */
+  /** The draw_svg or draw_mermaid call the drawing came from; shown as a plain tool line if it can't be drawn. */
   toolCall: ToolCall
 }
 
 /**
- * A drawing the model made with draw_svg: shown as an image on a light
+ * A drawing the model made with draw_svg (or draw_mermaid): shown as an image on a light
  * backing (so it looks the same in dark mode as it does saved), with its
  * title and the copy and save actions underneath.
  */

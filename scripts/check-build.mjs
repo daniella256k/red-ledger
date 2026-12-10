@@ -1,5 +1,6 @@
 // Checks the built app (out/) before it is packaged: every bundle must parse,
-// and the background worker must start and run real tasks. Run after
+// Mermaid (for draw_mermaid) must be copied in with its license, and the
+// background worker must start and run real tasks. Run after
 // `npm run build`; CI does. Exits non-zero on any failure.
 //
 // It catches what type checks and tests can't see, because they run the
@@ -7,12 +8,17 @@
 // once the bundler adds its own shims, or a worker that can't load its
 // dependencies.
 import { fork, spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
 const OUT = 'out'
+/** draw_mermaid's library and its notices, copied next to main.js by the build (not a bundle). */
+const MERMAID_FILES = {
+  script: join(OUT, 'main', 'mermaid.min.js'),
+  notices: [join(OUT, 'main', 'mermaid.LICENSE.txt'), join(OUT, 'main', 'mermaid.THIRD_PARTY_NOTICES.txt')]
+}
 const TASK_TIMEOUT_MS = 60_000
 const failures = []
 
@@ -41,6 +47,7 @@ for (const dir of ['main', 'preload', 'renderer'].map((d) => join(OUT, d))) {
   }
   if (files.length === 0) fail(`${dir} has no JavaScript files`)
   for (const file of files) {
+    if (file === MERMAID_FILES.script) continue // checked on its own below
     const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' })
     if (result.status === 0) {
       console.log(`  ok    ${relative(OUT, file)}`)
@@ -50,7 +57,27 @@ for (const dir of ['main', 'preload', 'renderer'].map((d) => join(OUT, d))) {
   }
 }
 
-// 2. The background worker starts and runs tasks, as the app runs them.
+// 2. Mermaid (draw_mermaid) is there, parses, and sets the global the
+// renderer reads, with its license and notices beside it.
+console.log('Mermaid for draw_mermaid:')
+if (!existsSync(MERMAID_FILES.script)) {
+  fail(`${relative(OUT, MERMAID_FILES.script)} is missing: the main build copies it from node_modules/mermaid`)
+} else {
+  const result = spawnSync(process.execPath, ['--check', MERMAID_FILES.script], { encoding: 'utf8' })
+  if (result.status !== 0) {
+    fail(`${relative(OUT, MERMAID_FILES.script)} does not parse:\n${(result.stderr || result.stdout).trim()}`)
+  } else if (!readFileSync(MERMAID_FILES.script, 'utf8').includes('globalThis["mermaid"]')) {
+    fail(`${relative(OUT, MERMAID_FILES.script)} does not set globalThis.mermaid (not the browser build?)`)
+  } else {
+    console.log(`  ok    ${relative(OUT, MERMAID_FILES.script)}`)
+  }
+}
+for (const file of MERMAID_FILES.notices) {
+  if (existsSync(file) && statSync(file).size > 0) console.log(`  ok    ${relative(OUT, file)}`)
+  else fail(`${relative(OUT, file)} is missing or empty`)
+}
+
+// 3. The background worker starts and runs tasks, as the app runs them.
 const workerFile = (() => {
   try {
     return jsFiles(join(OUT, 'main')).find((file) => /taskWorker[^/\\]*\.js$/.test(file))

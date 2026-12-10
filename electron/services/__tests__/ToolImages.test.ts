@@ -17,8 +17,9 @@ import {
 import { BaseLLMProvider, type LLMMessage, type ModelInfo, type ProviderSendOptions } from '../../lib/providers/base'
 import { OpenAIProvider } from '../../lib/providers/openai'
 import { registerProvider } from '../../lib/providers/registry'
-import type { ToolRunOptions } from '../../lib/tools/registry'
-import '../../lib/tools/executor'
+import { formatToolResultForModel, type ToolContext, type ToolDiagrams, type ToolImages, type ToolRunOptions } from '../../lib/tools/registry'
+import { executeTool } from '../../lib/tools/executor'
+import type { WorkspaceService } from '../WorkspaceService'
 import {
   GENERATE_IMAGE_TOOL,
   TOOL_IMAGES_NOTE,
@@ -127,10 +128,37 @@ interface LoopSetup {
   vision?: boolean
   visionMode?: VisionMode
   imageGeneration?: boolean
+  /** Call draw_mermaid (run by the real tool, with a stand-in renderer) instead of draw_svg. */
+  mermaid?: boolean
 }
 
-/** Round 1 calls draw_svg; round 2 answers. Records each request and the options each tool run got. */
-function createDrawingTurn({ vision, visionMode, imageGeneration }: LoopSetup) {
+const MERMAID_SOURCE = 'flowchart TD\n  A[Start] --> B[Done]'
+const MERMAID_SVG = '<svg id="diagram" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" viewBox="4 4 120 200"><style>#diagram{font-family:sans-serif}</style><g><text>Start</text></g></svg>'
+
+/** A turn's tool context with a stand-in Mermaid renderer and image store. */
+function mermaidContext(options: {
+  shownToModel?: boolean
+  render?: ToolDiagrams['renderMermaid']
+} = {}) {
+  const saved: Array<{ data: Buffer; mimeType: string }> = []
+  const renderMermaid = vi.fn(options.render ?? (async () => ({ ok: true as const, svg: MERMAID_SVG, diagramType: 'flowchart-v2' })))
+  const renderSvg = vi.fn(async () => ({ data: PNG, width: 120, height: 200 }))
+  const images: ToolImages = {
+    shownToModel: options.shownToModel ?? true,
+    save: (data, mimeType) => {
+      saved.push({ data, mimeType })
+      return BLOB_ID
+    },
+    find: () => null,
+    renderSvg,
+    videoFrames: async () => []
+  }
+  const context: ToolContext = { win: null, workspace: {} as WorkspaceService, images, diagrams: { renderMermaid } }
+  return { context, renderMermaid, renderSvg, saved }
+}
+
+/** Round 1 calls draw_svg (or draw_mermaid); round 2 answers. Records each request and the options each tool run got. */
+function createDrawingTurn({ vision, visionMode, imageGeneration, mermaid }: LoopSetup) {
   const requests: ProviderSendOptions[] = []
   const toolOptions: Array<ToolRunOptions | undefined> = []
 
@@ -140,7 +168,10 @@ function createDrawingTurn({ vision, visionMode, imageGeneration }: LoopSetup) {
       const round = requests.length
       queueMicrotask(() => {
         if (round === 1) {
-          options.onChunk({ type: 'tool_call', toolCall: { id: 'call-1', name: 'draw_svg', arguments: { title: 'Plan', svg: '<svg/>' } } })
+          const toolCall = mermaid
+            ? { id: 'call-1', name: 'draw_mermaid', arguments: { title: 'Plan', mermaid: MERMAID_SOURCE } }
+            : { id: 'call-1', name: 'draw_svg', arguments: { title: 'Plan', svg: '<svg/>' } }
+          options.onChunk({ type: 'tool_call', toolCall })
         } else {
           options.onChunk({ type: 'text', content: 'Looks right.' })
         }
@@ -179,6 +210,7 @@ function createDrawingTurn({ vision, visionMode, imageGeneration }: LoopSetup) {
     { send: (chunk) => chunks.push(chunk) },
     async (tc, _signal, options) => {
       toolOptions.push(options)
+      if (mermaid) return executeTool(tc, mermaidContext({ shownToModel: options?.imagesShownToModel === true }).context)
       const image = options?.imagesShownToModel ? { image: { blobId: BLOB_ID, mimeType: 'image/png' } } : {}
       return { ...tc, result: { success: true, shown_to_user: true, title: 'Plan', ...image } }
     }
@@ -286,6 +318,111 @@ function imageSettings(provider: 'openrouter' | 'openai', model: string): Settin
   settings.providers[provider].apiKey = 'key'
   return settings
 }
+
+describe('draw_mermaid', () => {
+  const call = (mermaid: unknown, title: unknown = 'Flow'): ToolCall => ({ id: 'm1', name: 'draw_mermaid', arguments: { title, mermaid } })
+
+  it('renders a valid diagram: the SVG for the chat, a PNG for a model that can see', async () => {
+    const { context, renderMermaid, renderSvg, saved } = mermaidContext()
+    const { result } = await executeTool(call(MERMAID_SOURCE), context)
+
+    expect(renderMermaid).toHaveBeenCalledWith(MERMAID_SOURCE)
+    expect(renderSvg).toHaveBeenCalledWith(MERMAID_SVG)
+    expect(saved).toEqual([{ data: PNG, mimeType: 'image/png' }])
+    expect(result).toEqual({
+      success: true,
+      shown_to_user: true,
+      title: 'Flow',
+      diagram_type: 'flowchart-v2',
+      svg: MERMAID_SVG,
+      image: { blobId: BLOB_ID, mimeType: 'image/png' }
+    })
+    // The model reads neither the SVG nor the stored id.
+    expect(formatToolResultForModel('draw_mermaid', result))
+      .toBe('{"success":true,"shown_to_user":true,"title":"Flow","diagram_type":"flowchart-v2"}')
+  })
+
+  it('makes no PNG for a model that can not see, and still shows a diagram the PNG fails for', async () => {
+    const blind = mermaidContext({ shownToModel: false })
+    const { result } = await executeTool(call(MERMAID_SOURCE, ''), blind.context)
+    expect(blind.renderSvg).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ title: 'Diagram', svg: MERMAID_SVG })
+    expect(result).not.toHaveProperty('image')
+
+    const failing = mermaidContext()
+    failing.renderSvg.mockRejectedValueOnce(new Error('no canvas'))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect((await executeTool(call(MERMAID_SOURCE), failing.context)).result).toMatchObject({ success: true, svg: MERMAID_SVG })
+  })
+
+  it('returns a syntax error as an error result, with Mermaid\'s message and line', async () => {
+    const message = 'Parse error on line 3:\n...TD  A --> B  B -->> C[[\n---------------------^\nExpecting \'NODE_STRING\', got \'TAGEND\''
+    const { context } = mermaidContext({ render: async () => ({ ok: false, syntaxError: { message, line: 3 } }) })
+    const { result } = await executeTool(call('flowchart TD\n  A --> B\n  B -->> C[['), context)
+    expect(result).toEqual({ error: `The Mermaid source has a syntax error: ${message}`, code: 'INVALID_INPUT' })
+  })
+
+  it('refuses oversized source without rendering it', async () => {
+    const { context, renderMermaid } = mermaidContext()
+    const { result } = await executeTool(call(`flowchart TD\n${'A'.repeat(200_001)}`), context)
+    expect(renderMermaid).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ code: 'INVALID_INPUT', error: expect.stringContaining('the limit is 200,000') })
+  })
+
+  it('refuses a render with HTML labels, naming the diagram type', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>x</div></foreignObject></svg>'
+    const { context } = mermaidContext({ render: async () => ({ ok: true, svg, diagramType: 'architecture-beta' }) })
+    const { result } = await executeTool(call('architecture-beta\n  service db(database)[DB]'), context)
+    expect(result).toMatchObject({ code: 'INVALID_INPUT', error: expect.stringContaining('this architecture-beta diagram with HTML labels') })
+  })
+
+  it('turns a render that times out or crashes into an error result, not a failed turn', async () => {
+    const { context } = mermaidContext({ render: async () => { throw new Error('Rendering the diagram took too long') } })
+    const { result } = await executeTool(call(MERMAID_SOURCE), context)
+    expect(result).toEqual({ error: 'The diagram could not be rendered: Rendering the diagram took too long', code: 'RENDER_FAILED' })
+
+    const { result: noWindow } = await executeTool(call(MERMAID_SOURCE), { win: null, workspace: {} as WorkspaceService })
+    expect(noWindow).toMatchObject({ code: 'UNAVAILABLE' })
+  })
+
+  it('shows the model its diagram, then replays the call the next turn exactly as sent', async () => {
+    const { run, requests, chunks, service } = createDrawingTurn({ vision: true, mermaid: true })
+    await run()
+    const live = requests[1].messages.slice(2)
+    expect(live.map((m) => m.role)).toEqual(['assistant', 'tool', 'user'])
+    // The source stays in the call's arguments; the result holds no SVG.
+    expect(JSON.parse(live[0].tool_calls![0].function.arguments)).toEqual({ title: 'Plan', mermaid: MERMAID_SOURCE })
+    expect(live[1].content).toBe('{"success":true,"shown_to_user":true,"title":"Plan","diagram_type":"flowchart-v2"}')
+    expect(live[2].content).toEqual([
+      { type: 'text', text: TOOL_IMAGES_NOTE },
+      { type: 'text', text: 'draw_mermaid "Plan", rendered as PNG:' },
+      { type: 'image_url', image_url: { url: PNG_URL } }
+    ])
+
+    // The stored call keeps the SVG for the chat.
+    const result = chunks.find((c) => c.type === 'tool_result')!.toolCall!
+    expect(result.result).toMatchObject({ svg: MERMAID_SVG })
+
+    requests.length = 0
+    await service.orchestrateStream(
+      {
+        conversationId: 'c1',
+        model: 'test',
+        provider: 'openrouter',
+        messages: [
+          { role: 'user', content: 'draw a plan', timestamp: '2026-01-01T00:00:00.000Z' },
+          { role: 'assistant', content: 'Looks right.', timestamp: 't', toolCalls: [{ ...result, contentOffset: 0 }] },
+          { role: 'user', content: 'thanks', timestamp: '2026-01-01T00:01:00.000Z' }
+        ]
+      },
+      'stream-mermaid-2',
+      { send: () => {} },
+      async (tc) => tc
+    )
+    expect(requests[0].messages.slice(2, 2 + live.length)).toEqual(live)
+    expect(JSON.stringify(requests[0].messages)).not.toContain('<svg')
+  })
+})
 
 describe('ImageGenerationService', () => {
   it('reads pictures from Images API and chat responses', () => {

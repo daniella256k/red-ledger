@@ -3,6 +3,8 @@ import { displayDomain, formatCalculateResult, formatFetchUrlResult, formatSearc
 import { formatCustomToolResult, isCustomToolResult } from './customTools'
 import { parseMcpToolName } from './mcpConfig'
 import { IMAGE_RESULT_TOOLS, resultWithoutImage } from './toolImages'
+import { DRAW_MERMAID_TOOL } from './svgDrawing'
+import { mermaidResultForModel } from './mermaidDrawing'
 
 /**
  * What the chat shows for a tool call: a one-line description, a short
@@ -165,6 +167,8 @@ export function describeToolCall(toolCall: ToolCall): { subject: string; filters
     }
     case 'draw_svg':
       return { subject: str(args.title) ?? 'drawing' }
+    case 'draw_mermaid':
+      return { subject: str(args.title) ?? 'diagram' }
     case 'generate_image':
       return { subject: str(args.title) ?? str(args.prompt) ?? 'image' }
     case 'generate_video':
@@ -239,6 +243,7 @@ export function summarizeToolResult(toolCall: ToolCall): string {
     case 'move_file':
       return 'moved'
     case 'draw_svg':
+    case 'draw_mermaid':
       return 'drawn'
     case 'generate_image':
     case 'generate_video':
@@ -282,6 +287,8 @@ export function modelTextFor(toolCall: ToolCall): string {
       if (SEARCH_TOOLS.has(toolCall.name)) return formatSearchResponse(result)
       if (toolCall.name === 'calculate') return formatCalculateResult(result)
       if (isCustomToolCall(toolCall)) return formatCustomToolResult(result)
+      // The rendered SVG stays out too: the model wrote the source.
+      if (toolCall.name === DRAW_MERMAID_TOOL) return JSON.stringify(mermaidResultForModel(result)) ?? 'null'
       // The stored image's id stays out of what the model reads (it sees the image).
       if (IMAGE_RESULT_TOOLS.has(toolCall.name)) return JSON.stringify(resultWithoutImage(result)) ?? 'null'
     } catch {
