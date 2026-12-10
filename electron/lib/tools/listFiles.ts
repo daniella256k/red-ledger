@@ -27,6 +27,7 @@ registerTool({
       }
     }
   },
+  parallel: {},
   execute: async (args, { workspace }) => {
     const input = args === undefined ? {} : requireObjectArgs(args, 'list_files')
     const path = optionalStringArg(input, 'path', 'list_files')

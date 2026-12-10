@@ -10,7 +10,7 @@ import type {
   ToolDefinition
 } from '../lib/providers/base'
 import { createProvider } from '../lib/providers/registry'
-import { formatToolResultForModel, getToolDefinitions, getToolInfo, type ToolRunOptions } from '../lib/tools/registry'
+import { formatToolResultForModel, getToolDefinitions, getToolInfo, getToolParallel, type ToolLimit, type ToolRunOptions } from '../lib/tools/registry'
 import {
   GENERATE_IMAGE_TOOL,
   TOOL_IMAGES_NOTE,
@@ -216,6 +216,84 @@ export async function runToolUntilStopped(
     if (onAbort) signal.removeEventListener('abort', onAbort)
   }
 }
+/** Most of one round's tool calls that run at once. */
+export const MAX_PARALLEL_TOOL_CALLS = 4
+
+/** One of a round's calls as scheduled: alone, or alongside others within its limits. */
+interface ScheduledToolCall {
+  tc: ToolCall
+  index: number
+  /** Whether the call actually runs (it is within budget and its tool is available). */
+  runs: boolean
+  alone: boolean
+  limits: ToolLimit[]
+}
+
+/**
+ * A round's calls in the batches they run in, in order. Each stretch of calls
+ * that may run alongside others is one batch, and every other call is a batch
+ * of its own, so a read, a write and a read still happen in that order.
+ */
+export function batchToolCalls<T extends { alone: boolean }>(calls: T[]): T[][] {
+  const batches: T[][] = []
+  for (const call of calls) {
+    const last = batches[batches.length - 1]
+    if (!call.alone && last && !last[0].alone) last.push(call)
+    else batches.push([call])
+  }
+  return batches
+}
+
+/**
+ * Runs items at most `maxAtOnce` at a time, and at most a limit's `max` at a
+ * time among items sharing its key. Items start in order, except that one
+ * held back by a limit lets later ones go first. Once `stopped()` is true no
+ * more start; the promise settles when the started ones have, rejecting with
+ * the first failure (which also stops further starts).
+ */
+export function runWithinLimits<T>(
+  items: T[],
+  limitsOf: (item: T) => ToolLimit[],
+  maxAtOnce: number,
+  run: (item: T) => Promise<void>,
+  stopped: () => boolean
+): Promise<void> {
+  const waiting = [...items]
+  const inUse = new Map<string, number>()
+  let running = 0
+  let failure: { error: unknown } | null = null
+
+  return new Promise<void>((resolve, reject) => {
+    const pump = () => {
+      if (failure || stopped()) waiting.length = 0
+      for (let i = 0; i < waiting.length && running < maxAtOnce;) {
+        const item = waiting[i]
+        const limits = limitsOf(item)
+        if (limits.some((limit) => (inUse.get(limit.key) ?? 0) >= Math.max(1, limit.max))) {
+          i++
+          continue
+        }
+        waiting.splice(i, 1)
+        running++
+        for (const limit of limits) inUse.set(limit.key, (inUse.get(limit.key) ?? 0) + 1)
+        Promise.resolve()
+          .then(() => run(item))
+          .catch((error: unknown) => { failure ??= { error } })
+          .finally(() => {
+            running--
+            for (const limit of limits) inUse.set(limit.key, (inUse.get(limit.key) ?? 1) - 1)
+            pump()
+          })
+      }
+      if (running === 0 && waiting.length === 0) {
+        if (failure) reject(failure.error)
+        else resolve()
+      }
+    }
+    pump()
+  })
+}
+
 /** Share of a known context window a request may fill before the oldest tool results are shortened. */
 const CONTEXT_FILL_LIMIT = 0.85
 /** How much of a shortened tool result is kept. */
@@ -223,7 +301,11 @@ const SHORTENED_RESULT_PREVIEW_CHARS = 2_000
 const SHORTENED_RESULT_NOTE =
   'This earlier tool result was shortened to fit the context window. Call the tool again if you need all of it.'
 
-/** A tool call id unique within the request: stored ids can be missing, or repeat across turns. */
+/**
+ * A tool call id unique within the request: a model can leave ids out or
+ * repeat them, within a round or across turns. Live calls go through this as
+ * replayed ones do, so a reply replays with the ids it was sent with.
+ */
 function uniqueToolCallId(id: string, usedIds: Set<string>): string {
   let candidate = id
   for (let n = 1; !candidate || usedIds.has(candidate); n++) {
@@ -873,11 +955,15 @@ export class LlmService {
       const tools = this.toolsFor(settings, request.provider, request.model, info)
       const availableToolNames = new Set(tools.map((tool) => tool.function.name))
       const imagesShownToModel = this.showsToolImages(settings, request.provider, request.model, info)
+      // Every tool call id in the request, replayed and live: a model can
+      // repeat an id or leave it empty, so live calls get the id replay would
+      // give them, and a later turn's replay matches this request exactly.
+      const toolCallIds = new Set<string>()
       const messages = this.buildHistory(request, settings, {
         acceptsImages: this.acceptsImages(settings, request.provider, request.model, info),
         showsToolImages: imagesShownToModel,
         imageIds: availableToolNames.has(GENERATE_IMAGE_TOOL) || availableToolNames.has(GENERATE_VIDEO_TOOL)
-      })
+      }, toolCallIds)
 
       for (let round = 1; ; round++) {
         // Every round: one turn's own tool results can outgrow the window.
@@ -929,9 +1015,13 @@ export class LlmService {
 
                 case 'tool_call':
                   if (chunk.toolCall) {
-                    collectedToolCalls.push(chunk.toolCall)
+                    // Unique before anything stores it: results find their call by id.
+                    const toolCall = { ...chunk.toolCall, id: uniqueToolCallId(chunk.toolCall.id, toolCallIds) }
+                    collectedToolCalls.push(toolCall)
+                    sink.send({ ...chunk, toolCall })
+                  } else {
+                    sink.send(chunk)
                   }
-                  sink.send(chunk)
                   break
 
                 case 'error':
@@ -1026,22 +1116,30 @@ export class LlmService {
         }
         messages.push(assistantMessage)
 
-        // Execute each tool call and collect results
+        // Run the round's calls: stretches of calls that may run alongside
+        // each other overlap (within their limits), and every other call runs
+        // alone, so they still happen in the order the model asked for them.
+        // Results reach the renderer as they finish; the model reads them in
+        // call order, which keeps its prompt cache matching on later rounds.
         const budgetNotice = buildToolCallBudgetNotice(previousToolCalls, totalToolCalls)
-        const executedCalls: ToolCall[] = []
-        for (const [index, tc] of collectedToolCalls.entries()) {
-          // Stopped while an earlier tool ran: run nothing else.
-          if (stream.cancelled) {
-            sink.send({ type: 'done' })
-            return
-          }
+        // Read now, not at the turn's start: Strict Mode asks before each read.
+        const strictMode = this.getSettings().strictMode === true
+        const scheduled: ScheduledToolCall[] = collectedToolCalls.map((tc, index) => {
+          const runs = index < remainingBudget && availableToolNames.has(tc.name)
+          // Calls that don't run answer at once, so they go alongside anything.
+          if (!runs) return { tc, index, runs, alone: false, limits: [] }
+          const parallel = getToolParallel(tc.name)
+          const alone = !parallel || (strictMode && parallel.aloneInStrictMode === true)
+          return { tc, index, runs, alone, limits: alone ? [] : parallel.limits?.(tc.arguments ?? {}) ?? [] }
+        })
 
-          const withinBudget = index < remainingBudget
+        const executedCalls: ToolCall[] = new Array(collectedToolCalls.length)
+        const runCall = async ({ tc, index, runs }: ScheduledToolCall): Promise<void> => {
           const startedAt = Date.now()
-          const ran = withinBudget && availableToolNames.has(tc.name)
+          const ran = runs
             ? await runToolUntilStopped(toolExecutor, tc, stream.controller.signal, { imagesShownToModel })
             : null
-          const executed: ToolCall = !withinBudget
+          const executed: ToolCall = index >= remainingBudget
             ? { ...tc, round, result: { error: TOOL_LIMIT_REACHED_ERROR, code: 'LIMIT_REACHED' } }
             : ran
               ? { ...ran.toolCall, round, durationMs: Date.now() - startedAt }
@@ -1063,35 +1161,37 @@ export class LlmService {
                   code: 'PERMISSION_DENIED'
                 }
               }
-
-          // Send tool result chunk to renderer
+          executedCalls[index] = executed
           sink.send({ type: 'tool_result', toolCall: executed })
-
-          // Append tool result to conversation for the next round. The budget
-          // notice rides along on the last result so every provider sees it.
-          const isLastInRound = index === collectedToolCalls.length - 1
-          const resultContent = formatToolResultForModel(executed.name, executed.result)
-          const toolMessage: LLMMessage = {
-            role: 'tool',
-            content: isLastInRound && budgetNotice
-              ? withBudgetNotice(resultContent, budgetNotice)
-              : resultContent,
-            tool_call_id: tc.id
-          }
-          messages.push(toolMessage)
-          executedCalls.push(executed)
         }
 
-        // Images the round's tools made, for a model that can look at them.
-        if (imagesShownToModel && !stream.cancelled) {
-          const imagesMessage = buildToolImagesMessage(executedCalls, (image) => this.toolImageUrl(image))
-          if (imagesMessage) messages.push(imagesMessage)
+        for (const batch of batchToolCalls(scheduled)) {
+          // Stopped while an earlier call ran: start nothing else.
+          if (stream.cancelled) break
+          await runWithinLimits(batch, (call) => call.limits, MAX_PARALLEL_TOOL_CALLS, runCall, () => stream.cancelled)
         }
-
-        // Stopped while the last tool ran: don't start another round.
         if (stream.cancelled) {
           sink.send({ type: 'done' })
           return
+        }
+
+        // Every result for the next round, in call order. The budget notice
+        // rides along on the last result so every provider sees it.
+        for (const [index, executed] of executedCalls.entries()) {
+          const resultContent = formatToolResultForModel(executed.name, executed.result)
+          messages.push({
+            role: 'tool',
+            content: index === executedCalls.length - 1 && budgetNotice
+              ? withBudgetNotice(resultContent, budgetNotice)
+              : resultContent,
+            tool_call_id: collectedToolCalls[index].id
+          })
+        }
+
+        // Images the round's tools made, for a model that can look at them.
+        if (imagesShownToModel) {
+          const imagesMessage = buildToolImagesMessage(executedCalls, (image) => this.toolImageUrl(image))
+          if (imagesMessage) messages.push(imagesMessage)
         }
       }
     } finally {
@@ -1110,7 +1210,8 @@ export class LlmService {
   private buildHistory(
     request: LLMRequest,
     settings: Settings,
-    images: { acceptsImages: boolean; showsToolImages: boolean; imageIds: boolean }
+    images: { acceptsImages: boolean; showsToolImages: boolean; imageIds: boolean },
+    toolCallIds: Set<string> = new Set()
   ): LLMMessage[] {
     const summaryIndex = request.messages.map((msg) => msg.role).lastIndexOf('system')
     const summary = summaryIndex >= 0 ? request.messages[summaryIndex].content : null
@@ -1123,8 +1224,7 @@ export class LlmService {
 
     // Each user message carries the local time it was sent. Earlier replies
     // are replayed with their tool calls and full results, in the same shape
-    // as the live tool loop.
-    const replayedToolCallIds = new Set<string>()
+    // as the live tool loop. `toolCallIds` collects the ids they use.
     const baseUrl = settings.providers?.[request.provider]?.baseUrl
     const reasoningRequired = needsReasoningReplay(baseUrl)
     for (const msg of request.messages.slice(summaryIndex + 1)) {
@@ -1154,7 +1254,7 @@ export class LlmService {
         const toolImages = images.showsToolImages
           ? (round: ToolCall[]) => buildToolImagesMessage(round, (image) => this.toolImageUrl(image))
           : undefined
-        messages.push(...buildPastReplyMessages(content, msg.toolCalls, replayedToolCallIds, reasoning, toolImages))
+        messages.push(...buildPastReplyMessages(content, msg.toolCalls, toolCallIds, reasoning, toolImages))
       }
     }
     return messages

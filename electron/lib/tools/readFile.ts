@@ -31,6 +31,8 @@ registerTool({
       }
     }
   },
+  // Strict Mode asks before each read, and questions come one at a time.
+  parallel: { aloneInStrictMode: true },
   execute: async (args, { win, workspace, signal }) => {
     const input = requireObjectArgs(args, 'read_file')
     const path = requireStringArg(input, 'path', 'read_file')

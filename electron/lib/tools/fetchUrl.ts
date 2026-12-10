@@ -1,6 +1,7 @@
 import { registerTool } from './registry'
 import { getSearchService } from '../../ipc/search'
 import { numberArg, requireObjectArgs, requireStringArg } from './args'
+import { FETCH_URL_PARALLEL } from './searchShared'
 import {
   FETCH_DEFAULT_MAX_CHARS,
   FETCH_MAX_MAX_CHARS,
@@ -41,7 +42,8 @@ registerTool({
       }
     }
   },
-  execute: async (args) => {
+  parallel: FETCH_URL_PARALLEL,
+  execute: async (args, { signal }) => {
     const input = requireObjectArgs(args, 'fetch_url')
     const url = requireStringArg(input, 'url', 'fetch_url')
     const maxChars = numberArg(input, 'max_chars', 'fetch_url', {
@@ -56,7 +58,7 @@ registerTool({
       integer: true
     })
     const search = getSearchService()
-    return search.fetchUrl(url, maxChars, startIndex)
+    return search.fetchUrl(url, maxChars, startIndex, signal)
   },
   formatForModel: formatFetchUrlResult
 })

@@ -94,6 +94,27 @@ export interface ToolEntry {
   source?: ToolSource
   /** Custom tools only: whether calls need the network (hidden in offline mode). */
   network?: boolean
+  /**
+   * Whether calls may run alongside the round's other calls. Left out, each
+   * call runs alone, after the calls before it and before the ones after it.
+   */
+  parallel?: ToolParallel
+}
+
+/** How a tool's calls may run alongside others in one round. */
+export interface ToolParallel {
+  /** The tool asks before each call in Strict Mode, so with it on calls run alone. */
+  aloneInStrictMode?: boolean
+  /**
+   * Limits the call shares with other calls of the round: at most `max` calls
+   * with one `key` run at a time (one service's API, or one site).
+   */
+  limits?: (args: Record<string, unknown>) => ToolLimit[]
+}
+
+export interface ToolLimit {
+  key: string
+  max: number
 }
 
 export type ToolSource = 'builtin' | 'custom' | 'mcp'
@@ -109,6 +130,11 @@ export function getToolInfo(name: string): { source: ToolSource; network?: boole
   const entry = tools.get(name)
   if (!entry) return null
   return { source: sourceOf(name, entry), ...(entry.network !== undefined ? { network: entry.network } : {}) }
+}
+
+/** A registered tool's parallel policy; null when its calls run alone (or it is not registered). */
+export function getToolParallel(name: string): ToolParallel | null {
+  return tools.get(name)?.parallel ?? null
 }
 
 export function registerTool(entry: ToolEntry): void {

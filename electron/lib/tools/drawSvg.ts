@@ -37,6 +37,7 @@ registerTool({
       }
     }
   },
+  parallel: {},
   formatForModel: (result) => JSON.stringify(resultWithoutImage(result)),
   execute: async (args, context) => {
     const input = requireObjectArgs(args, DRAW_SVG_TOOL)

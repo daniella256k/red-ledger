@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { LlmService, MAX_TOOL_CALLS, addCacheUsage, buildPastReplyMessages, needsReasoningReplay, buildToolCallBudgetNotice, estimateUsage, fitToolResultsToContext, formatMessageTime, dropOldestToFit } from '../LlmService'
+import { LlmService, MAX_PARALLEL_TOOL_CALLS, MAX_TOOL_CALLS, runWithinLimits, type ToolExecutor, addCacheUsage, buildPastReplyMessages, needsReasoningReplay, buildToolCallBudgetNotice, estimateUsage, fitToolResultsToContext, formatMessageTime, dropOldestToFit } from '../LlmService'
 import { parseStoredToolCalls } from '../../../src/lib/storedToolCalls'
 import { sanitizeSettings } from '../SettingsService'
 import { BaseLLMProvider, readContextLength, reportedUsageChunk } from '../../lib/providers/base'
 import type { LLMMessage, ProviderSendOptions } from '../../lib/providers/base'
 import { registerProvider } from '../../lib/providers/registry'
 import { registerTool } from '../../lib/tools/registry'
+import { FETCH_URL_PARALLEL, SEARCH_API_PARALLEL } from '../../lib/tools/searchShared'
+// The real file tools, for their Strict Mode policy (the test executor stands in for running them).
+import '../../lib/tools/readFile'
+import '../../lib/tools/grepFiles'
 import { detectFileType } from '../../lib/fileType'
 import type { Attachment, LLMRequest, StreamChunk, ToolCall } from '../../../src/types'
 
@@ -1105,5 +1109,380 @@ describe('LlmService prompt cache use', () => {
     const usage = chunks.find((c) => c.type === 'usage')?.usage
     expect(usage).toMatchObject({ promptTokens: 2100, cachedTokens: 1800 })
     expect(usage?.cache).toEqual({ requests: 2, promptTokens: 4100, readTokens: 1800, writeTokens: 1800 })
+  })
+})
+
+describe('LlmService parallel tool calls', () => {
+  // Fake tools with the real policies: run alone, alongside others, alone in
+  // Strict Mode, or within the search API and per-site limits.
+  registerTool({
+    definition: { type: 'function', function: { name: 'par_read', description: 'Reads', parameters: { type: 'object' } } },
+    parallel: {},
+    execute: async () => ({ ok: true })
+  })
+  registerTool({
+    definition: { type: 'function', function: { name: 'seq_write', description: 'Writes', parameters: { type: 'object' } } },
+    execute: async () => ({ ok: true })
+  })
+  registerTool({
+    definition: { type: 'function', function: { name: 'strict_read', description: 'Asks in Strict Mode', parameters: { type: 'object' } } },
+    parallel: { aloneInStrictMode: true },
+    execute: async () => ({ ok: true })
+  })
+  registerTool({
+    definition: { type: 'function', function: { name: 'par_search', description: 'Searches', parameters: { type: 'object' } } },
+    parallel: SEARCH_API_PARALLEL,
+    execute: async () => ({ ok: true })
+  })
+  registerTool({
+    definition: { type: 'function', function: { name: 'par_fetch', description: 'Fetches', parameters: { type: 'object' } } },
+    parallel: FETCH_URL_PARALLEL,
+    execute: async () => ({ ok: true })
+  })
+
+  type Call = { id: string; name: string; arguments?: Record<string, unknown> }
+
+  /** A model that makes `calls` in its first round and answers in its second. */
+  function createTurn(calls: Call[], options: { strictMode?: boolean } = {}) {
+    const roundsSeen: LLMMessage[][] = []
+    class RoundProvider extends BaseLLMProvider {
+      sendStreaming(send: ProviderSendOptions) {
+        roundsSeen.push([...send.messages])
+        const first = roundsSeen.length === 1
+        queueMicrotask(() => {
+          if (first) {
+            for (const call of calls) {
+              send.onChunk({ type: 'tool_call', toolCall: { id: call.id, name: call.name, arguments: call.arguments ?? {} } })
+            }
+          } else {
+            send.onChunk({ type: 'text', content: 'Answer' })
+          }
+          send.onChunk({ type: 'done' })
+        })
+        return { abort: () => {} }
+      }
+      async listModels() { return [] }
+    }
+    registerProvider({ name: 'openai', displayName: 'Rounds', defaultBaseUrl: '', factory: () => new RoundProvider('', '') })
+
+    const settings = { ...sanitizeSettings(undefined), strictMode: options.strictMode === true }
+    const service = new LlmService({ getSettings: () => settings, getSystemPrompt: () => 'system' })
+
+    // Each call waits until the test finishes it.
+    const started: string[] = []
+    const signals = new Map<string, AbortSignal>()
+    const finishers = new Map<string, () => void>()
+    let inFlight = 0
+    let maxInFlight = 0
+    const executor: ToolExecutor = (tc, signal) => new Promise((resolve) => {
+      started.push(tc.id)
+      signals.set(tc.id, signal)
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      finishers.set(tc.id, () => {
+        inFlight -= 1
+        resolve({ ...tc, result: { ok: tc.id } })
+      })
+    })
+
+    const chunks: StreamChunk[] = []
+    const channel = `parallel-${Math.random()}`
+    const turn = service.orchestrateStream(
+      { conversationId: 'c1', model: 'test', provider: 'openai', messages: [{ role: 'user', content: 'go', timestamp: 't' }] },
+      channel,
+      { send: (chunk) => chunks.push(chunk) },
+      executor
+    )
+
+    return {
+      turn,
+      chunks,
+      roundsSeen,
+      started,
+      signals,
+      maxInFlight: () => maxInFlight,
+      finish: async (...ids: string[]) => {
+        for (const id of ids) finishers.get(id)!()
+        await settle()
+      },
+      stop: () => service.cancelStream(channel)
+    }
+  }
+
+  /** Lets queued microtasks and timers run. */
+  async function settle() {
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  function toolMessageIds(messages: LLMMessage[]): string[] {
+    return messages.filter((m) => m.role === 'tool').map((m) => m.tool_call_id ?? '')
+  }
+
+  function resultIds(chunks: StreamChunk[]): string[] {
+    return chunks.filter((c) => c.type === 'tool_result').map((c) => c.toolCall?.id ?? '')
+  }
+
+  it('runs calls that may overlap together and gives the model their results in call order', async () => {
+    const t = createTurn([
+      { id: 'a', name: 'par_read' },
+      { id: 'b', name: 'par_read' },
+      { id: 'c', name: 'par_read' }
+    ])
+    await settle()
+    expect(t.started).toEqual(['a', 'b', 'c'])
+
+    await t.finish('c', 'b', 'a')
+    await t.turn
+
+    // The renderer hears of each as it finishes; the model reads them as asked.
+    expect(resultIds(t.chunks)).toEqual(['c', 'b', 'a'])
+    expect(t.roundsSeen).toHaveLength(2)
+    expect(toolMessageIds(t.roundsSeen[1])).toEqual(['a', 'b', 'c'])
+    expect(t.chunks[t.chunks.length - 1].type).toBe('done')
+  })
+
+  it('puts the budget notice on the last call of the round, even when it finishes first', async () => {
+    const calls = Array.from({ length: 26 }, (_, i) => ({ id: `call-${i}`, name: 'par_read' }))
+    const t = createTurn(calls)
+    // Finish whatever is running, newest first, until every call is done:
+    // the round's last call finishes before calls started with it.
+    const done = new Set<string>()
+    while (done.size < calls.length) {
+      await settle()
+      const running = t.started.filter((id) => !done.has(id)).reverse()
+      for (const id of running) done.add(id)
+      await t.finish(...running)
+    }
+    await t.turn
+    const finished = resultIds(t.chunks)
+    expect(finished.indexOf('call-25')).toBeLessThan(finished.indexOf('call-24'))
+
+    const tools = t.roundsSeen[1].filter((m) => m.role === 'tool')
+    expect(tools.map((m) => m.tool_call_id)).toEqual(calls.map((c) => c.id))
+    const withNotice = tools
+      .map((m, index) => (typeof m.content === 'string' && m.content.includes('[system: tool_call_budget') ? index : null))
+      .filter((index) => index !== null)
+    expect(withNotice).toEqual([25])
+  })
+
+  it('keeps a call that must run alone between the calls around it', async () => {
+    const t = createTurn([
+      { id: 'read-1', name: 'par_read' },
+      { id: 'write', name: 'seq_write' },
+      { id: 'read-2', name: 'par_read' }
+    ])
+    await settle()
+    expect(t.started).toEqual(['read-1'])
+    await t.finish('read-1')
+    expect(t.started).toEqual(['read-1', 'write'])
+    await t.finish('write')
+    expect(t.started).toEqual(['read-1', 'write', 'read-2'])
+    await t.finish('read-2')
+    await t.turn
+    expect(toolMessageIds(t.roundsSeen[1])).toEqual(['read-1', 'write', 'read-2'])
+  })
+
+  it(`runs at most ${MAX_PARALLEL_TOOL_CALLS} calls at once`, async () => {
+    const t = createTurn(Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, name: 'par_read' })))
+    await settle()
+    expect(t.started).toEqual(['r0', 'r1', 'r2', 'r3'])
+    await t.finish('r1')
+    expect(t.started).toEqual(['r0', 'r1', 'r2', 'r3', 'r4'])
+    await t.finish('r0', 'r2', 'r3', 'r4')
+    await t.finish('r5')
+    await t.turn
+    expect(t.maxInFlight()).toBe(MAX_PARALLEL_TOOL_CALLS)
+  })
+
+  it('runs at most two search API calls at once, letting other calls go ahead', async () => {
+    const t = createTurn([
+      { id: 's1', name: 'par_search' },
+      { id: 's2', name: 'par_search' },
+      { id: 's3', name: 'par_search' },
+      { id: 'read', name: 'par_read' }
+    ])
+    await settle()
+    expect(t.started).toEqual(['s1', 's2', 'read'])
+    await t.finish('s1')
+    expect(t.started).toEqual(['s1', 's2', 'read', 's3'])
+    await t.finish('s2', 'read', 's3')
+    await t.turn
+    expect(toolMessageIds(t.roundsSeen[1])).toEqual(['s1', 's2', 's3', 'read'])
+  })
+
+  it('fetches from one site one page at a time, and from different sites together', async () => {
+    const t = createTurn([
+      { id: 'a1', name: 'par_fetch', arguments: { url: 'https://a.example.org/one' } },
+      { id: 'a2', name: 'par_fetch', arguments: { url: 'https://A.example.org/two' } },
+      { id: 'b1', name: 'par_fetch', arguments: { url: 'https://b.example.org/' } },
+      { id: 'bad', name: 'par_fetch', arguments: { url: 'not a url' } }
+    ])
+    await settle()
+    expect(t.started).toEqual(['a1', 'b1', 'bad'])
+    await t.finish('a1')
+    expect(t.started).toEqual(['a1', 'b1', 'bad', 'a2'])
+    await t.finish('b1', 'bad', 'a2')
+    await t.turn
+  })
+
+  it('runs calls that ask in Strict Mode one at a time, but only with it on', async () => {
+    const calls = [
+      { id: 'r1', name: 'strict_read' },
+      { id: 'r2', name: 'strict_read' },
+      { id: 'l1', name: 'par_read' },
+      { id: 'l2', name: 'par_read' }
+    ]
+    const strict = createTurn(calls, { strictMode: true })
+    await settle()
+    expect(strict.started).toEqual(['r1'])
+    await strict.finish('r1')
+    expect(strict.started).toEqual(['r1', 'r2'])
+    await strict.finish('r2')
+    expect(strict.started).toEqual(['r1', 'r2', 'l1', 'l2'])
+    await strict.finish('l1', 'l2')
+    await strict.turn
+
+    const relaxed = createTurn(calls)
+    await settle()
+    expect(relaxed.started).toEqual(['r1', 'r2', 'l1', 'l2'])
+    await relaxed.finish('r1', 'r2', 'l1', 'l2')
+    await relaxed.turn
+  })
+
+  it('never runs read_file and grep_files together in Strict Mode, so their questions come one at a time', async () => {
+    // Each tool next to itself and to the other, so either one running
+    // alongside another call would show.
+    const calls = [
+      { id: 'read-1', name: 'read_file', arguments: { path: 'a.txt' } },
+      { id: 'read-2', name: 'read_file', arguments: { path: 'b.txt' } },
+      { id: 'grep-1', name: 'grep_files', arguments: { pattern: 'union' } },
+      { id: 'grep-2', name: 'grep_files', arguments: { pattern: 'strike' } },
+      { id: 'read-3', name: 'read_file', arguments: { path: 'c.txt' } }
+    ]
+    const ids = calls.map((c) => c.id)
+    const strict = createTurn(calls, { strictMode: true })
+    for (const [index, id] of ids.entries()) {
+      await settle()
+      expect(strict.started).toEqual(ids.slice(0, index + 1))
+      await strict.finish(id)
+    }
+    await strict.turn
+    expect(strict.maxInFlight()).toBe(1)
+    expect(toolMessageIds(strict.roundsSeen[1])).toEqual(ids)
+
+    // Without Strict Mode nothing asks, so they run together, up to the cap.
+    const relaxed = createTurn(calls)
+    await settle()
+    expect(relaxed.started).toEqual(ids.slice(0, MAX_PARALLEL_TOOL_CALLS))
+    await relaxed.finish(...ids.slice(0, MAX_PARALLEL_TOOL_CALLS))
+    await relaxed.finish('read-3')
+    await relaxed.turn
+  })
+
+  it('ends every running call at once when stopped mid-batch, and starts nothing after', async () => {
+    const t = createTurn([
+      { id: 'p1', name: 'par_read' },
+      { id: 'p2', name: 'par_read' },
+      { id: 'p3', name: 'par_read' },
+      { id: 'write', name: 'seq_write' }
+    ])
+    await settle()
+    expect(t.started).toEqual(['p1', 'p2', 'p3'])
+    t.stop()
+    await t.turn
+
+    expect(t.roundsSeen).toHaveLength(1)
+    expect(t.started).not.toContain('write')
+    expect(['p1', 'p2', 'p3'].map((id) => t.signals.get(id)?.aborted)).toEqual([true, true, true])
+    const results = t.chunks.filter((c) => c.type === 'tool_result')
+    expect(results.map((c) => c.toolCall?.id).sort()).toEqual(['p1', 'p2', 'p3'])
+    for (const result of results) expect(result.toolCall?.result).toMatchObject({ code: 'CANCELLED' })
+    expect(t.chunks.some((c) => c.type === 'usage')).toBe(false)
+    expect(t.chunks[t.chunks.length - 1].type).toBe('done')
+  })
+})
+
+describe('runWithinLimits', () => {
+  it('starts nothing more after a failure, and rejects once the started items settle', async () => {
+    const started: number[] = []
+    let releaseSecond: () => void = () => {}
+    const run = runWithinLimits([1, 2, 3], () => [], 2, (item) => {
+      started.push(item)
+      if (item === 1) return Promise.reject(new Error('boom'))
+      return new Promise<void>((resolve) => { releaseSecond = resolve })
+    }, () => false)
+    const outcome = run.then(() => 'resolved', (err: Error) => err.message)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    releaseSecond()
+    expect(await outcome).toBe('boom')
+    expect(started).toEqual([1, 2])
+  })
+})
+
+describe('LlmService live tool call ids', () => {
+  registerTool({
+    definition: { type: 'function', function: { name: 'id_tool', description: 'Answers', parameters: { type: 'object' } } },
+    execute: async () => ({ ok: true })
+  })
+
+  it('makes repeated or empty ids unique, the way the reply will be replayed', async () => {
+    const roundsSeen: LLMMessage[][] = []
+    class RepeatingIdsProvider extends BaseLLMProvider {
+      sendStreaming(options: ProviderSendOptions) {
+        roundsSeen.push([...options.messages])
+        const first = roundsSeen.length === 1
+        queueMicrotask(() => {
+          if (first) {
+            for (const id of ['dup', 'dup', '']) {
+              options.onChunk({ type: 'tool_call', toolCall: { id, name: 'id_tool', arguments: {} } })
+            }
+          } else {
+            options.onChunk({ type: 'text', content: 'Done' })
+          }
+          options.onChunk({ type: 'done' })
+        })
+        return { abort: () => {} }
+      }
+      async listModels() { return [] }
+    }
+    registerProvider({ name: 'openai', displayName: 'Ids', defaultBaseUrl: '', factory: () => new RepeatingIdsProvider('', '') })
+
+    const service = new LlmService({ getSettings: () => sanitizeSettings(undefined), getSystemPrompt: () => 'system' })
+    const earlier: ToolCall = { id: 'dup', name: 'id_tool', arguments: {}, result: { ok: true }, round: 1, contentOffset: 0 }
+    const chunks: StreamChunk[] = []
+    await service.orchestrateStream(
+      {
+        conversationId: 'c1',
+        model: 'test',
+        provider: 'openai',
+        messages: [
+          { role: 'user', content: 'first', timestamp: 't' },
+          { role: 'assistant', content: 'Earlier', timestamp: 't', toolCalls: [earlier] } as never,
+          { role: 'user', content: 'again', timestamp: 't' }
+        ]
+      },
+      'stream-ids',
+      { send: (chunk) => chunks.push(chunk) },
+      async (tc) => ({ ...tc, result: { ok: true } })
+    )
+
+    const callIds = chunks.filter((c) => c.type === 'tool_call').map((c) => c.toolCall!.id)
+    expect(new Set([...callIds, 'dup']).size).toBe(4)
+    expect(callIds.every(Boolean)).toBe(true)
+    // Results name the calls the renderer was told of.
+    expect(chunks.filter((c) => c.type === 'tool_result').map((c) => c.toolCall!.id)).toEqual(callIds)
+
+    // The model sees the same ids on its call and on each result.
+    const next = roundsSeen[1]
+    const assistant = next.filter((m) => m.role === 'assistant').pop()!
+    expect(assistant.tool_calls?.map((tc) => tc.id)).toEqual(callIds)
+    expect(next.filter((m) => m.role === 'tool').slice(-3).map((m) => m.tool_call_id)).toEqual(callIds)
+
+    // Replayed next turn (after the earlier reply), the calls keep those ids.
+    const stored = chunks
+      .filter((c) => c.type === 'tool_result')
+      .map((c) => ({ ...c.toolCall!, contentOffset: 0 }))
+    const replayed = buildPastReplyMessages('', stored, new Set(['dup']))
+    expect(replayed[0].tool_calls?.map((tc) => tc.id)).toEqual(callIds)
   })
 })

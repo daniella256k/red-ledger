@@ -1,7 +1,7 @@
 import { registerTool } from './registry'
 import { getSearchService } from '../../ipc/search'
 import { numberArg, requireObjectArgs, requireStringArg } from './args'
-import { parseSearchFilters, searchFilterProperties } from './searchShared'
+import { SEARCH_API_PARALLEL, parseSearchFilters, searchFilterProperties } from './searchShared'
 import { formatSearchResponse } from '../../../src/lib/toolResultText'
 
 registerTool({
@@ -32,7 +32,8 @@ registerTool({
       }
     }
   },
-  execute: async (args) => {
+  parallel: SEARCH_API_PARALLEL,
+  execute: async (args, { signal }) => {
     const input = requireObjectArgs(args, 'web_search')
     const query = requireStringArg(input, 'query', 'web_search')
     const numResults = numberArg(input, 'num_results', 'web_search', {
@@ -43,7 +44,7 @@ registerTool({
     })
     const filters = parseSearchFilters(input, 'web_search', { domains: true })
     const search = getSearchService()
-    return search.search(query, numResults, filters)
+    return search.search(query, numResults, filters, signal)
   },
   formatForModel: formatSearchResponse
 })

@@ -623,3 +623,87 @@ describe('SearchService.searchWikipedia', () => {
     expect(response.results[0].snippet.length).toBeLessThanOrEqual(803)
   })
 })
+
+describe('SearchService parallel calls and Stop', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never)
+  })
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  /** axios.get answers only when the test says, keeping the signal each request got. */
+  function heldDownload() {
+    const signals: Array<AbortSignal | undefined> = []
+    let answer: (value: unknown) => void = () => {}
+    mockedAxios.get.mockImplementationOnce(((_url: string, config?: { signal?: AbortSignal }) => {
+      signals.push(config?.signal)
+      return new Promise((resolve) => { answer = resolve })
+    }) as never)
+    return { signals, answer: (value: unknown) => answer(value) }
+  }
+
+  it('downloads a URL once for calls made while it is still downloading', async () => {
+    const text = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}: ${'word '.repeat(10).trim()}`).join('\n')
+    const held = heldDownload()
+    const service = new SearchService(() => ({} as never))
+
+    const first = service.fetchUrl('https://example.com/notes.txt', 1_000)
+    const second = service.fetchUrl('https://example.com/notes.txt', 1_000, 1_000)
+    await settle()
+    held.answer(htmlResponse(text, 'text/plain'))
+
+    const [a, b] = await Promise.all([first, second])
+    expect(mockedAxios.get).toHaveBeenCalledTimes(1)
+    expect(a.start_index).toBe(0)
+    expect(b.start_index).toBe(1_000)
+  })
+
+  it('drops a shared download only when every caller has stopped', async () => {
+    const held = heldDownload()
+    const service = new SearchService(() => ({} as never))
+    const one = new AbortController()
+    const two = new AbortController()
+
+    const first = service.fetchUrl('https://example.com/page', 1_000, 0, one.signal).catch((e: unknown) => e)
+    const second = service.fetchUrl('https://example.com/page', 1_000, 0, two.signal).catch((e: unknown) => e)
+    await settle()
+    expect(held.signals).toHaveLength(1)
+
+    one.abort()
+    expect(await first).toMatchObject({ code: 'CANCELLED' })
+    expect(held.signals[0]?.aborted).toBe(false)
+
+    two.abort()
+    expect(await second).toMatchObject({ code: 'CANCELLED' })
+    expect(held.signals[0]?.aborted).toBe(true)
+  })
+
+  it('makes no request for a call stopped before it starts', async () => {
+    const service = new SearchService(() => ({} as never))
+    const stopped = new AbortController()
+    stopped.abort()
+    await expect(service.fetchUrl('https://example.com/page', 1_000, 0, stopped.signal)).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(mockedAxios.get).not.toHaveBeenCalled()
+  })
+
+  it('passes the signal to Tavily and does not fall back to SerpAPI once stopped', async () => {
+    const stop = new AbortController()
+    let tavilySignal: AbortSignal | undefined
+    mockedAxios.post.mockImplementationOnce(((_url: string, _body: unknown, config?: { signal?: AbortSignal }) => {
+      tavilySignal = config?.signal
+      return new Promise((_resolve, reject) => {
+        config?.signal?.addEventListener('abort', () => reject(new Error('canceled')))
+      })
+    }) as never)
+    const service = new SearchService(() => ({ tavilyApiKey: 'tvly-test', serpApiKey: 'serp-test' } as never))
+
+    const search = service.search('strike', 5, {}, stop.signal)
+    await settle()
+    stop.abort()
+
+    await expect(search).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(tavilySignal).toBe(stop.signal)
+    expect(mockedAxios.get).not.toHaveBeenCalled()
+  })
+})

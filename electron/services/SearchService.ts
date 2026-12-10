@@ -116,6 +116,29 @@ const HTTP_STATUS_HINTS: Record<number, string> = {
 }
 
 /** A failed request as a SearchError saying what happened and whether retrying could help. */
+/** A request dropped because the user stopped the reply. */
+function cancelledError(): SearchError {
+  return new SearchError('CANCELLED', 'The reply was stopped, so the request was dropped.')
+}
+
+/** `promise`, unless `signal` aborts first: then a CANCELLED error at once. */
+function unlessAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(cancelledError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(cancelledError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
+/** A document download that calls for the same URL share; aborted once every caller has stopped. */
+interface InFlightDownload {
+  promise: Promise<FetchedDocument>
+  controller: AbortController
+  callers: number
+}
+
 export function toSearchError(err: unknown, source: string, options: { api?: boolean } = {}): SearchError {
   if (err instanceof SearchError) return err
 
@@ -455,12 +478,19 @@ export class SearchService {
   private getSettings: () => Settings
   /** Recently fetched documents by requested URL, oldest first. */
   private fetchCache = new Map<string, { doc: FetchedDocument; expiresAt: number }>()
+  /** Downloads under way by requested URL, so parallel calls for one URL download it once. */
+  private inFlight = new Map<string, InFlightDownload>()
 
   constructor(getSettings: () => Settings) {
     this.getSettings = getSettings
   }
 
-  async search(query: string, numResults: number = 5, filters: SearchFilters = {}): Promise<SearchResponse> {
+  async search(
+    query: string,
+    numResults: number = 5,
+    filters: SearchFilters = {},
+    signal?: AbortSignal
+  ): Promise<SearchResponse> {
     const settings = this.getSettings()
     const count = Math.max(1, Math.min(10, numResults))
     const applied: SearchFilters = {
@@ -473,9 +503,11 @@ export class SearchService {
     // Try Tavily first (preferred)
     if (settings.tavilyApiKey) {
       try {
-        const results = await this.searchTavily(query, count, settings.tavilyApiKey, applied)
+        const results = await this.searchTavily(query, count, settings.tavilyApiKey, applied, signal)
         return { query, backend: 'tavily', ...applied, results }
       } catch (err) {
+        // Stopped: no fallback search either.
+        if (signal?.aborted) throw cancelledError()
         tavilyError = toSearchError(err, 'Tavily', { api: true })
         if (!settings.serpApiKey) {
           throw new SearchError(
@@ -490,7 +522,7 @@ export class SearchService {
     // Fall back to SerpAPI
     if (settings.serpApiKey) {
       try {
-        const results = await this.searchSerpApi(query, count, settings.serpApiKey, applied)
+        const results = await this.searchSerpApi(query, count, settings.serpApiKey, applied, signal)
         return {
           query,
           backend: 'serpapi',
@@ -499,6 +531,7 @@ export class SearchService {
           ...(tavilyError ? { note: `Tavily failed (${tavilyError.message}); these results are from SerpAPI.` } : {})
         }
       } catch (err) {
+        if (signal?.aborted) throw cancelledError()
         const serpError = toSearchError(err, 'SerpAPI', { api: true })
         if (!tavilyError) throw serpError
         throw new SearchError(
@@ -519,11 +552,12 @@ export class SearchService {
   async orgSearch(
     query: string,
     numResults: number = 5,
-    filters: Omit<SearchFilters, 'domains'> = {}
+    filters: Omit<SearchFilters, 'domains'> = {},
+    signal?: AbortSignal
   ): Promise<SearchResponse> {
     const settings = this.getSettings()
     const scopedQuery = this.applySiteOperator(query, settings.orgSite)
-    return this.search(scopedQuery, numResults, { recency: filters.recency, topic: filters.topic })
+    return this.search(scopedQuery, numResults, { recency: filters.recency, topic: filters.topic }, signal)
   }
 
   async searchWikipedia(query: string, numResults: number = 5): Promise<SearchResponse> {
@@ -600,7 +634,8 @@ export class SearchService {
   async fetchUrl(
     url: string,
     maxChars: number = FETCH_DEFAULT_MAX_CHARS,
-    startIndex: number = 0
+    startIndex: number = 0,
+    signal?: AbortSignal
   ): Promise<FetchUrlResult> {
     let parsedUrl: URL
     try {
@@ -616,29 +651,63 @@ export class SearchService {
 
     const boundedMaxChars = Math.max(FETCH_MIN_MAX_CHARS, Math.min(FETCH_MAX_MAX_CHARS, Math.floor(maxChars)))
     const start = Math.max(0, Math.floor(Number.isFinite(startIndex) ? startIndex : 0))
-    const doc = await this.loadDocument(parsedUrl)
+    const doc = await this.loadDocument(parsedUrl, signal)
     return { ...doc.meta, ...sliceDocument(doc.text, start, boundedMaxChars) }
   }
 
-  private async loadDocument(url: URL): Promise<FetchedDocument> {
+  /**
+   * The document at a URL: from the cache, from a download already under way
+   * for it, or downloaded now. A caller that stops gets a CANCELLED error at
+   * once; the download itself is dropped only when no other caller waits on it.
+   */
+  private async loadDocument(url: URL, signal?: AbortSignal): Promise<FetchedDocument> {
+    if (signal?.aborted) throw cancelledError()
     const key = url.toString()
     const cached = this.fetchCache.get(key)
     if (cached && cached.expiresAt > Date.now()) return cached.doc
     this.fetchCache.delete(key)
 
-    const doc = await this.downloadDocument(url)
-    this.fetchCache.set(key, { doc, expiresAt: Date.now() + FETCH_CACHE_TTL_MS })
-    for (const oldest of this.fetchCache.keys()) {
-      if (this.fetchCache.size <= FETCH_CACHE_MAX_ENTRIES) break
-      this.fetchCache.delete(oldest)
+    const download = this.inFlight.get(key) ?? this.startDownload(key, url)
+    download.callers += 1
+    try {
+      return await unlessAborted(download.promise, signal)
+    } finally {
+      download.callers -= 1
+      if (download.callers === 0 && signal?.aborted) {
+        if (this.inFlight.get(key) === download) this.inFlight.delete(key)
+        download.controller.abort()
+      }
     }
-    return doc
   }
 
-  private async downloadDocument(url: URL): Promise<FetchedDocument> {
+  private startDownload(key: string, url: URL): InFlightDownload {
+    const controller = new AbortController()
+    const download: InFlightDownload = {
+      controller,
+      callers: 0,
+      promise: this.downloadDocument(url, controller.signal)
+        .then((doc) => {
+          this.fetchCache.set(key, { doc, expiresAt: Date.now() + FETCH_CACHE_TTL_MS })
+          for (const oldest of this.fetchCache.keys()) {
+            if (this.fetchCache.size <= FETCH_CACHE_MAX_ENTRIES) break
+            this.fetchCache.delete(oldest)
+          }
+          return doc
+        })
+        .finally(() => {
+          if (this.inFlight.get(key) === download) this.inFlight.delete(key)
+        })
+    }
+    // Every caller may have stopped waiting by the time a dropped download fails.
+    download.promise.catch(() => {})
+    this.inFlight.set(key, download)
+    return download
+  }
+
+  private async downloadDocument(url: URL, signal: AbortSignal): Promise<FetchedDocument> {
     let fetched: { response: RedirectableResponse; finalUrl: URL }
     try {
-      fetched = await this.fetchUrlWithRedirects(url)
+      fetched = await this.fetchUrlWithRedirects(url, { signal })
     } catch (err) {
       throw toSearchError(err, url.hostname)
     }
@@ -731,7 +800,7 @@ export class SearchService {
         anyStatus: true
       })
     } catch (err) {
-      if (options.signal?.aborted) throw new SearchError('CANCELLED', 'The reply was stopped, so the request was dropped.')
+      if (options.signal?.aborted) throw cancelledError()
       if (err instanceof Error && /maxContentLength/i.test(err.message)) {
         throw new SearchError('TOO_LARGE', `${parsedUrl.hostname} sent more than ${API_MAX_BYTES / 1_000_000} MB, too much to read.`)
       }
@@ -931,7 +1000,8 @@ export class SearchService {
     query: string,
     numResults: number,
     apiKey: string,
-    filters: SearchFilters
+    filters: SearchFilters,
+    signal?: AbortSignal
   ): Promise<SearchResult[]> {
     const response = await axios.post(
       'https://api.tavily.com/search',
@@ -943,7 +1013,7 @@ export class SearchService {
         ...(filters.recency ? { time_range: filters.recency } : {}),
         ...(filters.domains ? { include_domains: filters.domains } : {})
       },
-      { timeout: SEARCH_TIMEOUT_MS, headers: { Authorization: `Bearer ${apiKey}` } }
+      { timeout: SEARCH_TIMEOUT_MS, headers: { Authorization: `Bearer ${apiKey}` }, ...(signal ? { signal } : {}) }
     )
 
     const raw: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> =
@@ -958,7 +1028,8 @@ export class SearchService {
     query: string,
     numResults: number,
     apiKey: string,
-    filters: SearchFilters
+    filters: SearchFilters,
+    signal?: AbortSignal
   ): Promise<SearchResult[]> {
     const news = filters.topic === 'news'
     const response = await axios.get('https://serpapi.com/search', {
@@ -971,7 +1042,8 @@ export class SearchService {
         // Google's "past day/week/month/year": qdr:d, qdr:w, qdr:m, qdr:y.
         ...(filters.recency ? { tbs: `qdr:${filters.recency[0]}` } : {})
       },
-      timeout: SEARCH_TIMEOUT_MS
+      timeout: SEARCH_TIMEOUT_MS,
+      ...(signal ? { signal } : {})
     })
 
     const listed = news ? response.data?.news_results : response.data?.organic_results

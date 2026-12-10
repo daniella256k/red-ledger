@@ -40,6 +40,7 @@ registerTool({
       }
     }
   },
+  parallel: {},
   execute: async (rawArgs) => {
     const args = requireObjectArgs(rawArgs, TOOL_NAME)
     const expression = requireStringArg(args, 'expression', TOOL_NAME)
