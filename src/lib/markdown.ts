@@ -1,6 +1,7 @@
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { MouseEvent } from 'react'
+import { mathExtension } from './markdownMath'
 
 // Lucide's Copy and Check icons as markup, since code blocks are rendered from an
 // HTML string. CSS shows one at a time based on the button's data-copied flag.
@@ -35,9 +36,21 @@ marked.use({
   }
 })
 
+// LaTeX math ($...$, \(...\), $$...$$, \[...\], ```math) as MathML. Registered
+// after the code renderer so its ```math check runs first and falls through.
+marked.use(mathExtension)
+
+// DOMPurify's defaults already allow MathML and inline styles. The one thing
+// Temml writes that they drop is `form` on <mo> (prefix/postfix spacing), so
+// it is allowed there and nowhere else: on HTML elements `form` links a
+// button to a form.
+const SANITIZE_CONFIG = {
+  ADD_ATTR: (attr: string, tag: string) => tag === 'mo' && attr === 'form'
+}
+
 /** Markdown to sanitized HTML. */
 export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text) as string)
+  return DOMPurify.sanitize(marked.parse(text) as string, SANITIZE_CONFIG)
 }
 
 export interface TextPart {

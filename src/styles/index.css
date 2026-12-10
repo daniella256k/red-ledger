@@ -682,6 +682,30 @@
   display: block;
 }
 
+/* LaTeX math (Temml MathML). It inherits the text color, so it follows the theme. */
+.math-display {
+  display: block;
+  margin: 0.75em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* Tailwind's preflight zeroes padding on every element, which squeezes the
+   cells of matrices and cases together: put back MathML Core's default.
+   Temml's own cell rules and inline paddings still win. */
+mtd {
+  padding: 0.5ex 0.4em;
+}
+
+/* Invalid LaTeX: the source as written, with the error as its tooltip. */
+.math-error {
+  color: var(--color-error);
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  cursor: help;
+}
+
 /* ─── Message Action Buttons (hover-reveal toolbar) ──────────────────────── */
 
 .message-actions {

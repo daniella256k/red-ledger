@@ -1,5 +1,7 @@
 import { BrowserWindow } from 'electron'
-import { marked } from 'marked'
+import { Marked } from 'marked'
+import temmlCss from 'temml/dist/Temml-Local.css?raw'
+import { mathExtension } from '../../src/lib/markdownMath'
 
 interface RenderMarkdownPdfOptions {
   title?: string
@@ -14,8 +16,33 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
-const markdownRenderer = new marked.Renderer()
-markdownRenderer.html = () => ''
+// Raw HTML in the Markdown is dropped; LaTeX math renders as MathML, as in the chat.
+const pdfMarked = new Marked(
+  { gfm: true, breaks: true, renderer: { html: () => '' } },
+  mathExtension
+)
+
+// The page's CSP allows no font loads, so Temml's one font (script letters,
+// \mathscr) is left out; the system math font covers the rest.
+const MATH_CSS = temmlCss.replace(/@font-face\s*\{[^}]*\}/g, '') + `
+    .math-display {
+      display: block;
+      margin: 0.75em 0;
+      page-break-inside: avoid;
+    }
+
+    .math-error {
+      color: #b91c1c;
+      font-family: "Consolas", "Courier New", monospace;
+      font-size: 0.9em;
+      white-space: pre-wrap;
+    }
+`
+
+/** Markdown to the HTML body of a PDF. */
+function markdownToPdfHtml(markdown: string): string {
+  return pdfMarked.parse(markdown) as string
+}
 
 function buildDocumentHtml(contentHtml: string, title: string): string {
   const escapedTitle = escapeHtml(title)
@@ -93,6 +120,7 @@ function buildDocumentHtml(contentHtml: string, title: string): string {
       color: #1d4ed8;
       text-decoration: none;
     }
+${MATH_CSS}
   </style>
 </head>
 <body>
@@ -109,11 +137,7 @@ export async function renderMarkdownToPdf(
   options: RenderMarkdownPdfOptions = {}
 ): Promise<Buffer> {
   const title = options.title?.trim() || 'Document'
-  const markdownHtml = await Promise.resolve(marked.parse(markdown, {
-    gfm: true,
-    breaks: true,
-    renderer: markdownRenderer
-  }))
+  const markdownHtml = markdownToPdfHtml(markdown)
   const documentHtml = buildDocumentHtml(markdownHtml, title)
 
   const renderWindow = new BrowserWindow({

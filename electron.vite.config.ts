@@ -35,6 +35,9 @@ export default defineConfig({
   main: {
     build: {
       outDir: 'out/main',
+      // Temml is bundled, not left to node_modules: write_pdf imports its
+      // stylesheet with ?raw, which only the bundler can resolve.
+      externalizeDeps: { exclude: ['temml'] },
       lib: {
         entry: {
           main: resolve('electron/main.ts'),

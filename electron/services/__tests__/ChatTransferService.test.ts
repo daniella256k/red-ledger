@@ -258,6 +258,30 @@ describe('ChatTransferService', () => {
     ).rejects.toThrow(/Unexpected root element/)
   })
 
+  it('exports LaTeX math as its source, in Markdown and XML', async () => {
+    const latex = 'Area $\\pi r^2$ and\n\n$$\n\\begin{aligned}a_1&=b*c\\\\d&=e\\end{aligned}\n$$\n\nwith \\(x\\) and \\[y\\].'
+    const message: Message = {
+      id: 'm1',
+      conversationId: 'conv-1',
+      parentId: null,
+      role: 'assistant',
+      content: latex,
+      timestamp: '2024-01-01T00:00:00.000Z',
+      createdAt: 1700000000000
+    }
+    const state: FakeServiceState = {
+      conversations: new Map([['conv-1', sampleConversation]]),
+      messages: new Map([['conv-1', [message]]]),
+      created: [],
+      newConversations: []
+    }
+    const service = new ChatTransferService(createFakeConversationService(state))
+
+    expect(service.exportConversation('conv-1', 'markdown')).toContain(latex)
+    await service.importFromXml(service.exportConversation('conv-1', 'xml'))
+    expect(state.created[0].message.content).toBe(latex)
+  })
+
   it('sanitizes filenames derived from the title', () => {
     const state: FakeServiceState = {
       conversations: new Map([

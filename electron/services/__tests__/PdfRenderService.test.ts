@@ -69,4 +69,41 @@ describe('renderMarkdownToPdf', () => {
     expect(body).toContain('<p>before</p>')
     expect(body).toContain('<p>after</p>')
   })
+
+  it('renders LaTeX math as MathML, as the chat does', async () => {
+    const body = await renderedBody('Area $\\pi r^2$, price $5 and $10.\n\n$$\n\\begin{aligned}a&=b\\\\c&=d\\end{aligned}\n$$\n\n```math\n\\sum_i x_i\n```')
+    expect(body.match(/<math[\s>]/g)).toHaveLength(3)
+    expect(body).toContain('price $5 and $10.')
+    expect(body.match(/<mtr>/g)).toHaveLength(2)
+    expect(body).toContain('<div class="math-display">')
+  })
+
+  it('keeps ```latex fences and code spans as code', async () => {
+    const body = await renderedBody('`$x$`\n\n```latex\n\\frac{a}{b}\n```')
+    expect(body).not.toContain('<math')
+    expect(body).toContain('<code>$x$</code>')
+    expect(body).toContain('\\frac{a}{b}')
+  })
+
+  it('shows invalid LaTeX escaped, with the error as a tooltip', async () => {
+    const body = await renderedBody('bad $\\frac{<b>$ here')
+    expect(body).toContain('class="math-error"')
+    expect(body).toContain('$\\frac{&lt;b&gt;$')
+    expect(body).not.toContain('<b>')
+  })
+
+  it('escapes unclosed math, since the PDF page has no sanitizer', async () => {
+    const body = await renderedBody('so \\(x <img src=x onerror=alert(1)>\n\n$$\n<script>alert(1)</script>')
+    expect(body).not.toMatch(/<img|<script/)
+    expect(body).toContain('&lt;img')
+  })
+
+  it('includes the math styles without Temml\'s font, which the page CSP blocks', async () => {
+    loadedUrls.length = 0
+    await renderMarkdownToPdf('$x$', { title: 'Test' })
+    const html = decodeURIComponent(loadedUrls[0].replace('data:text/html;charset=utf-8,', ''))
+    expect(html).toContain('math.tml-display')
+    expect(html).toContain('.math-error')
+    expect(html).not.toContain('@font-face')
+  })
 })
