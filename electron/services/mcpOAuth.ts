@@ -9,6 +9,7 @@ import type {
 } from '@modelcontextprotocol/sdk/shared/auth.js'
 import type { McpServerConfig } from '../../src/types'
 import { describeError, log } from '../lib/log'
+import { SerialQueue } from '../lib/serialQueue'
 
 /**
  * OAuth sign-in for remote MCP servers, without Electron imports:
@@ -55,25 +56,31 @@ export interface McpAuthRecord {
 
 export interface McpAuthStore {
   get(serverId: string): McpAuthRecord | undefined
-  set(serverId: string, record: McpAuthRecord): void
-  delete(serverId: string): void
+  /** `get` and `ids` show a change at once; the promise resolves when it is on disk. */
+  set(serverId: string, record: McpAuthRecord): void | Promise<void>
+  delete(serverId: string): void | Promise<void>
   ids(): string[]
+}
+
+export interface McpFileAuthStore extends McpAuthStore {
+  /** Resolves once every change so far has been written (or has failed). */
+  saved(): Promise<void>
 }
 
 /** Turns the store's JSON into what is written to disk and back (encryption in production). */
 export interface McpAuthCodec {
   encrypted: boolean
-  encode(json: string): string
-  decode(data: string): string
+  encode(json: string): string | Promise<string>
+  decode(data: string): string | Promise<string>
   /**
    * For a codec that writes plain text: reads data an earlier version saved
    * encrypted, when that can still be decrypted here (see safeStorageCodec).
    */
-  decodeEncrypted?(data: string): string
+  decodeEncrypted?(data: string): string | Promise<string>
 }
 
 /** How to read a file's data, or null when it is encrypted and can't be decrypted here. */
-export function decoderFor(file: { encrypted?: boolean }, codec: McpAuthCodec): ((data: string) => string) | null {
+export function decoderFor(file: { encrypted?: boolean }, codec: McpAuthCodec): ((data: string) => string | Promise<string>) | null {
   if (!file.encrypted) return PLAIN_TEXT_CODEC.decode
   if (codec.encrypted) return (data) => codec.decode(data)
   return codec.decodeEncrypted ? (data) => codec.decodeEncrypted!(data) : null
@@ -104,60 +111,59 @@ export function createMemoryAuthStore(): McpAuthStore {
 }
 
 /**
- * A store kept in one JSON file, read lazily and written on every change.
+ * A store kept in one JSON file, read when opened and written on every change.
  * A file that can't be read or decrypted (e.g. copied from another machine)
  * starts empty, which only means signing in again.
  */
-export function createFileAuthStore(path: string, getCodec: () => McpAuthCodec): McpAuthStore {
-  let records: Record<string, McpAuthRecord> | null = null
-
-  const load = (): Record<string, McpAuthRecord> => {
-    if (records) return records
-    records = {}
-    try {
-      if (existsSync(path)) {
-        const file = JSON.parse(readFileSync(path, 'utf-8')) as { encrypted?: boolean; data?: string }
-        if (typeof file.data === 'string') {
-          const decode = decoderFor(file, file.encrypted ? getCodec() : PLAIN_TEXT_CODEC)
-          if (!decode) throw new Error('Encryption is not available')
-          // Saved encrypted but read with a plain codec: written plain on the next change.
-          const parsed = JSON.parse(decode(file.data)) as unknown
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            records = parsed as Record<string, McpAuthRecord>
-          }
+export async function createFileAuthStore(
+  path: string,
+  getCodec: () => McpAuthCodec | Promise<McpAuthCodec>
+): Promise<McpFileAuthStore> {
+  let records: Record<string, McpAuthRecord> = {}
+  try {
+    if (existsSync(path)) {
+      const file = JSON.parse(readFileSync(path, 'utf-8')) as { encrypted?: boolean; data?: string }
+      if (typeof file.data === 'string') {
+        const decode = decoderFor(file, file.encrypted ? await getCodec() : PLAIN_TEXT_CODEC)
+        if (!decode) throw new Error('Encryption is not available')
+        // Saved encrypted but read with a plain codec: written plain on the next change.
+        const parsed = JSON.parse(await decode(file.data)) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          records = parsed as Record<string, McpAuthRecord>
         }
       }
-    } catch (err) {
-      log.warn('mcp', 'Could not read saved sign-ins; starting fresh', describeError(err))
     }
-    return records
+  } catch (err) {
+    log.warn('mcp', 'Could not read saved sign-ins; starting fresh', describeError(err))
   }
 
-  const save = () => {
-    const current = load()
-    if (Object.keys(current).length === 0) {
+  const writes = new SerialQueue()
+  /** Writes the records as they are when its turn comes, so the last write always has every change. */
+  const save = () => writes.run(async () => {
+    if (Object.keys(records).length === 0) {
       rmSync(path, { force: true })
       return
     }
-    const codec = getCodec()
-    const content = JSON.stringify({ version: 1, encrypted: codec.encrypted, data: codec.encode(JSON.stringify(current)) })
+    const codec = await getCodec()
+    const data = await codec.encode(JSON.stringify(records))
     const tempPath = `${path}.tmp`
-    writeFileSync(tempPath, content, { encoding: 'utf-8', mode: 0o600 })
+    writeFileSync(tempPath, JSON.stringify({ version: 1, encrypted: codec.encrypted, data }), { encoding: 'utf-8', mode: 0o600 })
     renameSync(tempPath, path)
-  }
+  })
 
   return {
-    get: (id) => load()[id],
+    get: (id) => records[id],
     set: (id, record) => {
-      load()[id] = record
-      save()
+      records[id] = record
+      return save()
     },
-    delete: (id) => {
-      if (!(id in load())) return
-      delete load()[id]
-      save()
+    delete: async (id) => {
+      if (!(id in records)) return
+      delete records[id]
+      await save()
     },
-    ids: () => Object.keys(load())
+    ids: () => Object.keys(records),
+    saved: () => writes.idle()
   }
 }
 
@@ -217,8 +223,8 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return record && record.binding === this.binding ? record : { binding: this.binding }
   }
 
-  private update(patch: Partial<McpAuthRecord>): void {
-    this.store.set(this.serverId, { ...this.read(), ...patch, binding: this.binding })
+  private async update(patch: Partial<McpAuthRecord>): Promise<void> {
+    await this.store.set(this.serverId, { ...this.read(), ...patch, binding: this.binding })
   }
 
   get redirectUrl(): string {
@@ -259,17 +265,17 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return info
   }
 
-  saveClientInformation(clientInformation: OAuthClientInformationMixed): void {
+  async saveClientInformation(clientInformation: OAuthClientInformationMixed): Promise<void> {
     if (this.config.oauth?.clientId) return
-    this.update({ clientInformation })
+    await this.update({ clientInformation })
   }
 
   tokens(): OAuthTokens | undefined {
     return this.read().tokens
   }
 
-  saveTokens(tokens: OAuthTokens): void {
-    this.update({
+  async saveTokens(tokens: OAuthTokens): Promise<void> {
+    await this.update({
       tokens,
       codeVerifier: undefined,
       ...(this.interactive ? { redirectUrl: this.interactive.redirectUrl } : {})
@@ -282,9 +288,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
     await this.interactive.openUrl(authorizationUrl.toString())
   }
 
-  saveCodeVerifier(codeVerifier: string): void {
+  async saveCodeVerifier(codeVerifier: string): Promise<void> {
     // A background reconnect must not overwrite the verifier of a sign-in in progress.
-    if (this.interactive) this.update({ codeVerifier })
+    if (this.interactive) await this.update({ codeVerifier })
   }
 
   codeVerifier(): string {
@@ -293,9 +299,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return verifier
   }
 
-  invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): void {
+  async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {
     if (scope === 'all') {
-      this.store.delete(this.serverId)
+      await this.store.delete(this.serverId)
       return
     }
     const field = ({
@@ -304,11 +310,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
       verifier: 'codeVerifier',
       discovery: 'discoveryState'
     } as const)[scope]
-    this.update({ [field]: undefined })
+    await this.update({ [field]: undefined })
   }
 
-  saveDiscoveryState(state: OAuthDiscoveryState): void {
-    this.update({ discoveryState: state })
+  async saveDiscoveryState(state: OAuthDiscoveryState): Promise<void> {
+    await this.update({ discoveryState: state })
   }
 
   discoveryState(): OAuthDiscoveryState | undefined {

@@ -31,12 +31,17 @@ export function getEnteredSettings(): Settings {
   return service.getCurrent()
 }
 
-export function registerSettingsHandlers(
+/** Resolves once saved settings and API keys are on disk (before the app quits). */
+export async function settingsSaved(): Promise<void> {
+  await service?.saved()
+}
+
+export async function registerSettingsHandlers(
   settingsPath: string,
   onSettingsChanged: (settings: Settings) => void
-): void {
+): Promise<void> {
   // API keys are encrypted into a file beside settings.json (so portable mode keeps them together).
-  service = new SettingsService(settingsPath, {
+  service = await SettingsService.open(settingsPath, {
     secretsPath: join(dirname(settingsPath), 'api-keys.json'),
     getCodec: safeStorageCodec
   })
@@ -44,17 +49,22 @@ export function registerSettingsHandlers(
   // Apply side effects for initial settings
   onSettingsChanged(service.getCurrent())
 
-  handleIpc('settings:load', () => {
-    const settings = service.load()
+  handleIpc('settings:load', async () => {
+    const settings = await service.load()
     onSettingsChanged(settings)
     return settings
   })
 
-  handleIpc('settings:keyStorage', () => (service.keysEncrypted() ? 'encrypted' : 'plain'))
+  handleIpc('settings:keyStorage', async () => (await service.keysEncrypted() ? 'encrypted' : 'plain'))
 
-  handleIpc('settings:save', (_e, settings) => {
+  handleIpc('settings:save', async (_e, settings) => {
     assertObject(settings, 'settings')
-    const sanitized = service.save(settings)
-    onSettingsChanged(sanitized)
+    // Applied before the write, so whatever the page asks for next already uses them.
+    const written = service.save(settings)
+    try {
+      onSettingsChanged(service.getCurrent())
+    } finally {
+      await written
+    }
   })
 }

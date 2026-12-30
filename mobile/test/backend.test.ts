@@ -74,6 +74,21 @@ describe('backend without Electron', () => {
     }
   })
 
+  it('answers a page that asks before the backend has finished starting', async () => {
+    const early = mkdtempSync(join(tmpdir(), 'rl-mobile-early-'))
+    let page: ReturnType<typeof createClient> | null = null
+    const starting = startBackend({ dataDir: early, masterKey, onText: (text: string) => page?.onText(text) })
+    try {
+      page = createClient(starting.sendText)
+      page.send({ t: 'hello' })
+      expect(await page.invoke('settings:keyStorage')).toBe('encrypted')
+      expect(page.state).toMatchObject({ ready: true })
+    } finally {
+      await starting.stop()
+      rmSync(early, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+
   it('streams a reply and saves it with every character intact', async () => {
     const chat = await newChat()
     const message = await reply(chat.id, 'Hi 😀')

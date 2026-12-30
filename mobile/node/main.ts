@@ -28,6 +28,7 @@ import { channelFromWorker, runInBackground, useBackgroundRunners, type TaskChan
 import { addLogSecretSource, cleanText, describeError, flushLog, flushLogSync, initLog, log, logEntry, logFilePath } from '@red-ledger/electron/lib/log'
 import { APP_NAME, APP_VERSION } from '@red-ledger/src/lib/appInfo'
 import type { TurnEvent } from '@red-ledger/src/types'
+import type { Wire } from './bridge'
 import { dataDir, onMessage, openQuestionCount, post, watchQuestions } from './link'
 import { createTurnCoalescer } from './coalesce'
 import { createTurnJournal } from './interrupted'
@@ -151,7 +152,7 @@ useBackgroundRunners({
 
 // ─── Handlers (the order electron/main.ts registers them in) ────────────────
 
-function registerHandlers(): void {
+async function registerHandlers(): Promise<void> {
   const dbPath = join(profileDir, 'conversations.db')
   registerDbHandlers(dbPath, {
     getDefaultProfileId: () => getContextService().getActiveProfileId()
@@ -160,7 +161,7 @@ function registerHandlers(): void {
   })
 
   let started = false
-  registerSettingsHandlers(join(profileDir, 'settings.json'), (settings) => {
+  await registerSettingsHandlers(join(profileDir, 'settings.json'), (settings) => {
     if (!started) return
     getWorkspaceService().setWorkspacePath(settings.lastWorkspacePath ?? null)
     getMcpService().applyServers(settings.mcpServers, settings.lastWorkspacePath ?? null)
@@ -174,7 +175,7 @@ function registerHandlers(): void {
   initImageGenerationService(getCurrentSettings)
   initVideoGenerationService(getCurrentSettings)
 
-  registerMcpHandlers(getCurrentSettings, join(profileDir, 'mcp-auth.json'))
+  await registerMcpHandlers(getCurrentSettings, join(profileDir, 'mcp-auth.json'))
   getMcpService().applyServers(getCurrentSettings().mcpServers, getCurrentSettings().lastWorkspacePath ?? null)
 
   const toolsDir = join(profileDir, 'tools')
@@ -274,18 +275,19 @@ function registerPageHandlers(): void {
 // ─── The page ───────────────────────────────────────────────────────────────
 
 let startError: string | null = null
-try {
-  registerHandlers()
-} catch (err) {
+const starting = registerHandlers().catch((err: unknown) => {
   startError = err instanceof Error ? err.message : String(err)
   console.error('Could not start:', err)
   log.error('app', 'Could not start', describeError(err))
   flushLogSync()
-}
+})
 
 let cutOffReported = false
 
-onMessage((message) => {
+// What the page sends while the backend is still starting waits its turn, in order.
+onMessage((message) => void starting.then(() => handlePageMessage(message)))
+
+function handlePageMessage(message: Wire): void {
   if (message.t === 'hello') {
     post({ t: 'state', ready: startError === null, ...(startError ? { error: startError } : {}) })
   } else if (message.t === 'sub' && message.ch === 'turn:event' && !cutOffReported) {
@@ -320,7 +322,8 @@ onMessage((message) => {
         updateStatus()
       })
   }
-})
+}
 
 // A page that loaded before the backend was up has said hello already.
+await starting
 post({ t: 'state', ready: startError === null, ...(startError ? { error: startError } : {}) })

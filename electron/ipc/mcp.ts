@@ -3,7 +3,7 @@ import { handleIpc } from './typedIpc'
 import { assertString } from './validate'
 import { toolDialog } from '../lib/tools/toolDialog'
 import { McpService } from '../services/McpService'
-import { createFileAuthStore } from '../services/mcpOAuth'
+import { createFileAuthStore, type McpFileAuthStore } from '../services/mcpOAuth'
 import { safeStorageCodec } from './safeStorageCodec'
 import { registerTool, unregisterTool } from '../lib/tools/registry'
 import type { Settings } from '../../src/types'
@@ -16,6 +16,7 @@ import type { Settings } from '../../src/types'
  */
 
 let service: McpService
+let authStore: McpFileAuthStore | undefined
 
 export function getMcpService(): McpService {
   if (!service) {
@@ -24,14 +25,20 @@ export function getMcpService(): McpService {
   return service
 }
 
-export function registerMcpHandlers(getSettings: () => Settings, authStorePath: string): void {
+/** Resolves once saved sign-ins are on disk (before the app quits). */
+export async function mcpSignInsSaved(): Promise<void> {
+  await authStore?.saved()
+}
+
+export async function registerMcpHandlers(getSettings: () => Settings, authStorePath: string): Promise<void> {
+  authStore = await createFileAuthStore(authStorePath, safeStorageCodec)
   service = new McpService({
     getSettings,
     // Fails closed: with no window, Strict Mode questions count as denied.
     getDialog: (win, signal) => toolDialog(win as BrowserWindow | null, signal),
     registerTool,
     unregisterTool,
-    authStore: createFileAuthStore(authStorePath, safeStorageCodec),
+    authStore,
     openUrl: (url) => shell.openExternal(url),
     onStatusChange: (statuses) => {
       for (const win of BrowserWindow.getAllWindows()) {

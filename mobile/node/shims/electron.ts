@@ -332,20 +332,20 @@ const masterKey = (() => {
 })()
 
 export const safeStorage = {
-  isEncryptionAvailable: () => masterKey !== null,
-  getSelectedStorageBackend: () => 'android_keystore',
-  encryptString(text: string): Buffer {
+  isAsyncEncryptionAvailable: async () => masterKey !== null,
+  async encryptStringAsync(text: string): Promise<Buffer> {
     if (!masterKey) throw new Error('Encryption is not available')
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', masterKey, iv)
     const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()])
     return Buffer.concat([iv, cipher.getAuthTag(), body])
   },
-  decryptString(data: Buffer): string {
+  async decryptStringAsync(data: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }> {
     if (!masterKey) throw new Error('Encryption is not available')
     const decipher = createDecipheriv('aes-256-gcm', masterKey, data.subarray(0, 12))
     decipher.setAuthTag(data.subarray(12, 28))
-    return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8')
+    const result = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8')
+    return { result, shouldReEncrypt: false }
   }
 }
 

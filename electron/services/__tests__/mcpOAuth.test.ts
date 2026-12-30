@@ -131,41 +131,74 @@ describe('createFileAuthStore', () => {
     decode: (data) => [...Buffer.from(data, 'base64').toString()].reverse().join('')
   }
 
-  it('round-trips records through the codec and never writes them in the clear', () => {
+  it('round-trips records through the codec and never writes them in the clear', async () => {
     const path = tempFile()
-    const store = createFileAuthStore(path, () => reversing)
-    store.set('r1', { binding: 'b', tokens: { access_token: 'secret-token', token_type: 'Bearer' } })
+    const store = await createFileAuthStore(path, () => reversing)
+    await store.set('r1', { binding: 'b', tokens: { access_token: 'secret-token', token_type: 'Bearer' } })
 
     expect(readFileSync(path, 'utf-8')).not.toContain('secret-token')
-    const reopened = createFileAuthStore(path, () => reversing)
+    const reopened = await createFileAuthStore(path, () => reversing)
     expect(reopened.get('r1')?.tokens?.access_token).toBe('secret-token')
 
-    reopened.delete('r1')
-    expect(createFileAuthStore(path, () => reversing).ids()).toEqual([])
+    await reopened.delete('r1')
+    expect((await createFileAuthStore(path, () => reversing)).ids()).toEqual([])
   })
 
-  it('starts empty when the file cannot be decrypted', () => {
+  it('starts empty when the file cannot be decrypted', async () => {
     const path = tempFile()
-    createFileAuthStore(path, () => reversing).set('r1', { binding: 'b' })
+    await (await createFileAuthStore(path, () => reversing)).set('r1', { binding: 'b' })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     cleanups.push(() => warn.mockRestore())
 
-    expect(createFileAuthStore(path, () => PLAIN_TEXT_CODEC).get('r1')).toBeUndefined()
+    expect((await createFileAuthStore(path, () => PLAIN_TEXT_CODEC)).get('r1')).toBeUndefined()
     writeFileSync(path, '{not json')
-    expect(createFileAuthStore(path, () => reversing).ids()).toEqual([])
+    expect((await createFileAuthStore(path, () => reversing)).ids()).toEqual([])
   })
 
-  it('keeps sign-ins saved encrypted once encryption no longer counts, and saves them plain from then on', () => {
+  it('keeps sign-ins saved encrypted once encryption no longer counts, and saves them plain from then on', async () => {
     const path = tempFile()
-    createFileAuthStore(path, () => reversing).set('r1', { binding: 'b', tokens: { access_token: 'kept', token_type: 'Bearer' } })
+    await (await createFileAuthStore(path, () => reversing)).set('r1', { binding: 'b', tokens: { access_token: 'kept', token_type: 'Bearer' } })
 
     const plainButReads: McpAuthCodec = { ...PLAIN_TEXT_CODEC, decodeEncrypted: reversing.decode }
-    const store = createFileAuthStore(path, () => plainButReads)
+    const store = await createFileAuthStore(path, () => plainButReads)
     expect(store.get('r1')?.tokens?.access_token).toBe('kept')
 
-    store.set('r2', { binding: 'c' })
+    await store.set('r2', { binding: 'c' })
     expect(JSON.parse(readFileSync(path, 'utf-8')).encrypted).toBe(false)
-    expect(createFileAuthStore(path, () => PLAIN_TEXT_CODEC).ids()).toEqual(['r1', 'r2'])
+    expect((await createFileAuthStore(path, () => PLAIN_TEXT_CODEC)).ids()).toEqual(['r1', 'r2'])
+  })
+
+  it('keeps every change when encryption is slow, and shows each at once', async () => {
+    const path = tempFile()
+    let wait = 30
+    const slow: McpAuthCodec = {
+      ...reversing,
+      encode: async (json) => {
+        await new Promise((resolve) => setTimeout(resolve, wait -= 10))
+        return reversing.encode(json)
+      }
+    }
+    const store = await createFileAuthStore(path, async () => slow)
+    void store.set('a', { binding: '1' })
+    void store.set('b', { binding: '2' })
+    void store.delete('a')
+    expect(store.ids()).toEqual(['b'])
+    await store.saved()
+
+    expect((await createFileAuthStore(path, () => reversing)).ids()).toEqual(['b'])
+  })
+
+  it('reports a failed write and still makes the next one', async () => {
+    const path = tempFile()
+    let working = false
+    const store = await createFileAuthStore(path, async () => {
+      if (!working) throw new Error('Keychain locked')
+      return reversing
+    })
+    await expect(store.set('a', { binding: '1' })).rejects.toThrow('Keychain locked')
+    working = true
+    await store.set('b', { binding: '2' })
+    expect((await createFileAuthStore(path, () => reversing)).ids()).toEqual(['a', 'b'])
   })
 })
 

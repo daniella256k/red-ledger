@@ -18,14 +18,14 @@ import { APP_NAME } from '../src/lib/appInfo'
 import { resolveSettingsPath, resolveDbPath } from './services/SettingsService'
 import { registerDbHandlers, getConversationService } from './ipc/db'
 import { registerContextHandlers, getContextService } from './ipc/context'
-import { registerSettingsHandlers, getCurrentSettings, getEnteredSettings } from './ipc/settings'
+import { registerSettingsHandlers, getCurrentSettings, getEnteredSettings, settingsSaved } from './ipc/settings'
 import { registerFsHandlers, getWorkspaceService } from './ipc/fs'
 import { registerLlmHandlers } from './ipc/llm'
 import { cancelAllTurns, cancelConversationTurn, registerTurnHandlers, shutdownTurns } from './ipc/turns'
 import { initSearchService } from './ipc/search'
 import { initImageGenerationService } from './services/ImageGenerationService'
 import { initVideoGenerationService } from './services/VideoGenerationService'
-import { registerMcpHandlers, getMcpService } from './ipc/mcp'
+import { registerMcpHandlers, getMcpService, mcpSignInsSaved } from './ipc/mcp'
 import { registerCustomToolHandlers, getCustomToolService } from './ipc/customTools'
 import { registerTransferHandlers } from './ipc/transfer'
 import { registerDrawingHandlers } from './ipc/drawing'
@@ -518,7 +518,7 @@ function getBundledContextDir(): string {
 
 // ─── IPC Handler Registration ────────────────────────────────────────────────
 
-function registerIpcHandlers(): void {
+async function registerIpcHandlers(): Promise<void> {
   if (ipcHandlersRegistered) return
   ipcHandlersRegistered = true
 
@@ -539,7 +539,7 @@ function registerIpcHandlers(): void {
   })
 
   // 2. Settings (wires workspace path side effect)
-  registerSettingsHandlers(settingsPath, (settings) => {
+  await registerSettingsHandlers(settingsPath, (settings) => {
     // When settings change, sync workspace path to the workspace service.
     // This replaces the old hidden coupling between settings.ts and fs.ts.
     // Guard: WorkspaceService may not exist yet during initial settings load
@@ -580,7 +580,7 @@ function registerIpcHandlers(): void {
 
   // 6. MCP connections (registers each server's tools in the tool registry)
   // Sign-in tokens live next to settings.json (so portable mode keeps them together).
-  registerMcpHandlers(getCurrentSettings, join(dirname(settingsPath), 'mcp-auth.json'))
+  await registerMcpHandlers(getCurrentSettings, join(dirname(settingsPath), 'mcp-auth.json'))
   getMcpService().applyServers(getCurrentSettings().mcpServers, getCurrentSettings().lastWorkspacePath ?? null)
 
   // 6a. Custom tools: JSON files in the tools folder next to settings.json
@@ -779,7 +779,7 @@ function registerAttachmentProtocol(): void {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!gotLock) return
   useBackgroundRunners({
     search: () => channelFromWorker(new Worker(taskWorkerPath, { name: 'red-ledger-search' })),
@@ -796,8 +796,10 @@ app.whenReady().then(() => {
     documents: documentProcessChannel
   })
   try {
-    registerIpcHandlers()
+    await registerIpcHandlers()
   } catch (err) {
+    // Quit while still starting (at a keychain prompt, say): the database is closed already.
+    if (shutdownStarted) return
     // Most likely the chat database: made by a newer version, or an upgrade
     // step failed. Say so plainly instead of opening a window that can't work.
     log.error('app', 'Could not start', describeError(err))
@@ -806,6 +808,7 @@ app.whenReady().then(() => {
     app.exit(1)
     return
   }
+  if (shutdownStarted) return
   registerAttachmentProtocol()
 
   createWindow()
@@ -828,11 +831,21 @@ app.on('window-all-closed', () => {
   }
 })
 
-let mcpShutdownStarted = false
+let shutdownStarted = false
 let logFlushedForQuit = false
 
-// The log's last lines land before the app exits: quitting waits for one
-// asynchronous flush; anything logged after it is written at once.
+/** Settings, API keys and sign-ins still being written; not waited for longer than this. */
+const LAST_SAVES_LIMIT_MS = 3_000
+
+function lastSaves(): Promise<unknown> {
+  return Promise.race([
+    Promise.all([settingsSaved(), mcpSignInsSaved()]),
+    new Promise((resolve) => setTimeout(resolve, LAST_SAVES_LIMIT_MS))
+  ])
+}
+
+// The last saves and the log's last lines land before the app exits: quitting
+// waits for them once; anything logged after that is written at once.
 app.on('will-quit', (event) => {
   if (logFlushedForQuit) {
     flushLogSync()
@@ -840,13 +853,13 @@ app.on('will-quit', (event) => {
   }
   event.preventDefault()
   logFlushedForQuit = true
-  void flushLog().finally(() => app.quit())
+  void lastSaves().then(() => flushLog()).finally(() => app.quit())
 })
 
 app.on('before-quit', (event) => {
   // Close MCP connections (and their child processes) first, then quit for real.
-  if (!mcpShutdownStarted) {
-    mcpShutdownStarted = true
+  if (!shutdownStarted) {
+    shutdownStarted = true
     // Running turns stop and save what they wrote while the database is open.
     shutdownTurns()
     stopBackgroundWorkers()

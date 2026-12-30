@@ -33,7 +33,7 @@ import {
 } from './mcpOAuth'
 import type { McpServerConfig, McpServerStatus, McpSignInResult, Settings } from '../../src/types'
 import { APP_VERSION } from '../../src/lib/appInfo'
-import { log } from '../lib/log'
+import { describeError, log } from '../lib/log'
 
 /** Window handle the tool registry passes through to executors (BrowserWindow in production). */
 type ToolWindow = Parameters<ToolEntry['execute']>[1]['win']
@@ -357,7 +357,10 @@ export class McpService {
     const store = this.deps.authStore
     if (store) {
       for (const id of store.ids()) {
-        if (!this.configs.has(id)) store.delete(id)
+        if (this.configs.has(id)) continue
+        void Promise.resolve(store.delete(id)).catch((err: unknown) => {
+          log.warn('mcp', 'Could not forget the sign-in of a removed server', describeError(err))
+        })
       }
     }
 
@@ -537,7 +540,7 @@ export class McpService {
   /** Forget a server's tokens and registration, then reconnect (it will ask to sign in again). */
   async signOut(serverId: string): Promise<void> {
     this.cancelSignIn(serverId)
-    this.deps.authStore?.delete(serverId)
+    await this.deps.authStore?.delete(serverId)
     await this.reconnect(serverId)
     this.emitStatus()
   }

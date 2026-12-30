@@ -416,36 +416,36 @@ describe('sanitizeSettings mcpServers', () => {
 })
 
 describe('SettingsService on disk', () => {
-  function withTempDir(fn: (dir: string) => void) {
+  async function withTempDir(fn: (dir: string) => Promise<void>) {
     const dir = mkdtempSync(join(tmpdir(), 'rl-settings-'))
     try {
-      fn(dir)
+      await fn(dir)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   }
 
-  it('saves through a temp file and leaves only settings.json behind', () => {
-    withTempDir((dir) => {
+  it('saves through a temp file and leaves only settings.json behind', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
-      const service = new SettingsService(path)
-      service.save({ ...service.getCurrent(), tavilyApiKey: 'tvly-key' })
+      const service = await SettingsService.open(path)
+      await service.save({ ...service.getCurrent(), tavilyApiKey: 'tvly-key' })
 
       expect(JSON.parse(readFileSync(path, 'utf-8')).tavilyApiKey).toBe('tvly-key')
       expect(existsSync(`${path}.tmp`)).toBe(false)
-      expect(new SettingsService(path).getCurrent().tavilyApiKey).toBe('tvly-key')
+      expect((await SettingsService.open(path)).getCurrent().tavilyApiKey).toBe('tvly-key')
     })
   })
 
-  it('keeps one copy of a corrupt file before falling back to defaults', () => {
-    withTempDir((dir) => {
+  it('keeps one copy of a corrupt file before falling back to defaults', async () => {
+    await withTempDir(async (dir) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
         const path = join(dir, 'settings.json')
         writeFileSync(path, '{"tavilyApiKey": "tvly-key", ')
 
-        const service = new SettingsService(path)
-        service.load()
+        const service = await SettingsService.open(path)
+        await service.load()
         expect(service.getCurrent().tavilyApiKey).toBe('')
 
         const kept = readdirSync(dir).filter((name) => name.startsWith('settings.json.corrupt-'))
@@ -468,13 +468,13 @@ describe('SettingsService on disk', () => {
     }
   })
 
-  it('keeps API keys out of settings.json when they can be encrypted', () => {
-    withTempDir((dir) => {
+  it('keeps API keys out of settings.json when they can be encrypted', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
       const secretsPath = join(dir, 'api-keys.json')
-      const service = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec() })
+      const service = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec() })
       const current = service.getCurrent()
-      service.save({
+      await service.save({
         ...current,
         tavilyApiKey: 'tvly-secret',
         providers: { ...current.providers, openai: { ...current.providers.openai, apiKey: 'sk-secret' } }
@@ -482,20 +482,20 @@ describe('SettingsService on disk', () => {
 
       expect(readFileSync(path, 'utf-8')).not.toContain('secret')
       expect(readFileSync(secretsPath, 'utf-8')).not.toContain('secret')
-      const reopened = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec() })
+      const reopened = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec() })
       expect(reopened.getCurrent().tavilyApiKey).toBe('tvly-secret')
       expect(reopened.getCurrent().providers.openai.apiKey).toBe('sk-secret')
-      expect(reopened.keysEncrypted()).toBe(true)
+      expect(await reopened.keysEncrypted()).toBe(true)
     })
   })
 
-  it('moves plain-text keys from an older settings.json into the key file', () => {
-    withTempDir((dir) => {
+  it('moves plain-text keys from an older settings.json into the key file', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
       const secretsPath = join(dir, 'api-keys.json')
       writeFileSync(path, JSON.stringify({ serpApiKey: 'serp-old' }))
 
-      const service = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec() })
+      const service = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec() })
 
       expect(service.getCurrent().serpApiKey).toBe('serp-old')
       expect(readFileSync(path, 'utf-8')).not.toContain('serp-old')
@@ -503,44 +503,44 @@ describe('SettingsService on disk', () => {
     })
   })
 
-  it('stores keys as plain text when there is no keychain', () => {
-    withTempDir((dir) => {
+  it('stores keys as plain text when there is no keychain', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
       const secretsPath = join(dir, 'api-keys.json')
-      const service = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec(false) })
-      service.save({ ...service.getCurrent(), tavilyApiKey: 'tvly-plain' })
+      const service = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec(false) })
+      await service.save({ ...service.getCurrent(), tavilyApiKey: 'tvly-plain' })
 
       expect(JSON.parse(readFileSync(path, 'utf-8')).tavilyApiKey).toBe('tvly-plain')
       expect(existsSync(secretsPath)).toBe(false)
-      expect(service.keysEncrypted()).toBe(false)
+      expect(await service.keysEncrypted()).toBe(false)
     })
   })
 
-  it('moves keys out of a key file that can be read but no longer written encrypted', () => {
-    withTempDir((dir) => {
+  it('moves keys out of a key file that can be read but no longer written encrypted', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
       const secretsPath = join(dir, 'api-keys.json')
       // Saved when encryption counted as available (Linux basic_text before this fix).
-      const before = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec() })
-      before.save({ ...before.getCurrent(), tavilyApiKey: 'tvly-old' })
+      const before = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec() })
+      await before.save({ ...before.getCurrent(), tavilyApiKey: 'tvly-old' })
 
       // Now it counts as plain, but the old file can still be decrypted.
       const plainButReads = (): SecretCodec => ({ ...fakeCodec(false), decodeEncrypted: fakeCodec().decode })
-      const service = new SettingsService(path, { secretsPath, getCodec: plainButReads })
+      const service = await SettingsService.open(path, { secretsPath, getCodec: plainButReads })
 
       expect(service.getCurrent().tavilyApiKey).toBe('tvly-old')
-      expect(service.keysEncrypted()).toBe(false)
+      expect(await service.keysEncrypted()).toBe(false)
       expect(JSON.parse(readFileSync(path, 'utf-8')).tavilyApiKey).toBe('tvly-old')
       expect(existsSync(secretsPath)).toBe(false)
 
       // A key cleared later stays cleared.
-      service.save({ ...service.getCurrent(), tavilyApiKey: '' })
-      expect(new SettingsService(path, { secretsPath, getCodec: plainButReads }).getCurrent().tavilyApiKey).toBe('')
+      await service.save({ ...service.getCurrent(), tavilyApiKey: '' })
+      expect((await SettingsService.open(path, { secretsPath, getCodec: plainButReads })).getCurrent().tavilyApiKey).toBe('')
     })
   })
 
-  it('keeps a key file it cannot read when saving without a keychain', () => {
-    withTempDir((dir) => {
+  it('keeps a key file it cannot read when saving without a keychain', async () => {
+    await withTempDir(async (dir) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
         const path = join(dir, 'settings.json')
@@ -548,8 +548,8 @@ describe('SettingsService on disk', () => {
         writeFileSync(path, '{}')
         writeFileSync(secretsPath, JSON.stringify({ encrypted: true, data: 'b3RoZXI=' }))
 
-        const service = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec(false) })
-        service.save({ ...service.getCurrent(), darkMode: true })
+        const service = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec(false) })
+        await service.save({ ...service.getCurrent(), darkMode: true })
 
         expect(existsSync(secretsPath)).toBe(true)
       } finally {
@@ -558,13 +558,13 @@ describe('SettingsService on disk', () => {
     })
   })
 
-  it('keeps ${env:NAME} keys as written and reads them from the environment', () => {
-    withTempDir((dir) => {
+  it('keeps ${env:NAME} keys as written and reads them from the environment', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
       const secretsPath = join(dir, 'api-keys.json')
       const env = { MY_TAVILY: 'tvly-from-env' }
-      const service = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec(), env })
-      service.save({ ...service.getCurrent(), tavilyApiKey: '${env:MY_TAVILY}', serpApiKey: '${env:UNSET_KEY}' })
+      const service = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec(), env })
+      await service.save({ ...service.getCurrent(), tavilyApiKey: '${env:MY_TAVILY}', serpApiKey: '${env:UNSET_KEY}' })
 
       expect(JSON.parse(readFileSync(path, 'utf-8')).tavilyApiKey).toBe('${env:MY_TAVILY}')
       expect(service.getCurrent().tavilyApiKey).toBe('${env:MY_TAVILY}')
@@ -574,13 +574,13 @@ describe('SettingsService on disk', () => {
     })
   })
 
-  it('gets the keys back when the keychain is only unavailable for one start', () => {
-    withTempDir((dir) => {
+  it('gets the keys back when the keychain is only unavailable for one start', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
       const secretsPath = join(dir, 'api-keys.json')
       let available = true
       const codec = fakeCodec()
-      const open = () => new SettingsService(path, {
+      const open = () => SettingsService.open(path, {
         secretsPath,
         getCodec: () => ({
           ...codec,
@@ -590,34 +590,34 @@ describe('SettingsService on disk', () => {
           }
         })
       })
-      open().save({ ...sanitizeSettings(undefined), tavilyApiKey: 'tavily-secret', serpApiKey: 'old-serp' })
+      await (await open()).save({ ...sanitizeSettings(undefined), tavilyApiKey: 'tavily-secret', serpApiKey: 'old-serp' })
 
       available = false
-      const locked = open()
+      const locked = await open()
       expect(locked.getCurrent().tavilyApiKey).toBe('')
-      locked.save({ ...locked.getCurrent(), serpApiKey: 'new-serp', darkMode: true })
+      await locked.save({ ...locked.getCurrent(), serpApiKey: 'new-serp', darkMode: true })
 
       available = true
-      const back = open().getCurrent()
+      const back = (await open()).getCurrent()
       expect([back.tavilyApiKey, back.serpApiKey, back.darkMode]).toEqual(['tavily-secret', 'new-serp', true])
       // Saved with the rest again, so a key cleared from now on stays cleared.
       expect(readdirSync(dir).sort()).toEqual(['api-keys.json', 'settings.json'])
-      const service = open()
-      service.save({ ...service.getCurrent(), tavilyApiKey: '' })
-      expect(open().getCurrent().tavilyApiKey).toBe('')
+      const service = await open()
+      await service.save({ ...service.getCurrent(), tavilyApiKey: '' })
+      expect((await open()).getCurrent().tavilyApiKey).toBe('')
     })
   })
 
-  it('reads settings saved with a byte order mark', () => {
-    withTempDir((dir) => {
+  it('reads settings saved with a byte order mark', async () => {
+    await withTempDir(async (dir) => {
       const path = join(dir, 'settings.json')
       writeFileSync(path, '\uFEFF' + JSON.stringify({ ...sanitizeSettings(undefined), orgSite: 'example.org' }))
-      expect(new SettingsService(path).getCurrent().orgSite).toBe('example.org')
+      expect((await SettingsService.open(path)).getCurrent().orgSite).toBe('example.org')
     })
   })
 
-  it('starts without keys when the key file belongs to another keychain', () => {
-    withTempDir((dir) => {
+  it('starts without keys when the key file belongs to another keychain', async () => {
+    await withTempDir(async (dir) => {
       const entries: ForwardedLogEntry[] = []
       setLogForwarder((entry) => entries.push(entry))
       try {
@@ -626,13 +626,101 @@ describe('SettingsService on disk', () => {
         writeFileSync(path, '{}')
         writeFileSync(secretsPath, JSON.stringify({ encrypted: true, data: 'b3RoZXI=' }))
 
-        const service = new SettingsService(path, { secretsPath, getCodec: () => fakeCodec() })
+        const service = await SettingsService.open(path, { secretsPath, getCodec: () => fakeCodec() })
 
         expect(service.getCurrent().tavilyApiKey).toBe('')
         expect(entries).toEqual([expect.objectContaining({ level: 'warn', scope: 'SettingsService', message: 'Could not read saved API keys' })])
       } finally {
         resetLogForTests()
       }
+    })
+  })
+
+  /** Like fakeCodec, but each call finishes later, and later still the earlier it was made. */
+  const slowCodec = () => {
+    const codec = fakeCodec()
+    let calls = 0
+    const later = async <T>(work: () => T | Promise<T>): Promise<T> => {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1, 25 - 8 * calls++)))
+      return work()
+    }
+    return async (): Promise<SecretCodec> => ({
+      encrypted: true,
+      encode: (text) => later(() => codec.encode(text)),
+      decode: (data) => later(() => codec.decode(data))
+    })
+  }
+
+  it('uses a saved key at once and writes quick saves in order', async () => {
+    await withTempDir(async (dir) => {
+      const path = join(dir, 'settings.json')
+      const options = { secretsPath: join(dir, 'api-keys.json'), getCodec: slowCodec() }
+      const service = await SettingsService.open(path, options)
+      const writes = ['one', 'two', 'three'].map((key) => service.save({ ...service.getCurrent(), tavilyApiKey: key, orgSite: key }))
+
+      expect(service.getResolved().tavilyApiKey).toBe('three')
+      expect(existsSync(options.secretsPath)).toBe(false)
+      await Promise.all(writes)
+
+      const reopened = (await SettingsService.open(path, options)).getCurrent()
+      expect([reopened.tavilyApiKey, reopened.orgSite]).toEqual(['three', 'three'])
+    })
+  })
+
+  it('waits for saves in progress when asked, as on quit', async () => {
+    await withTempDir(async (dir) => {
+      const path = join(dir, 'settings.json')
+      const options = { secretsPath: join(dir, 'api-keys.json'), getCodec: slowCodec() }
+      const service = await SettingsService.open(path, options)
+      void service.save({ ...service.getCurrent(), tavilyApiKey: 'last-moment' })
+      await service.saved()
+
+      expect(existsSync(options.secretsPath)).toBe(true)
+      expect((await SettingsService.open(path, options)).getCurrent().tavilyApiKey).toBe('last-moment')
+    })
+  })
+
+  it('does not let a load already in progress undo a newer save', async () => {
+    await withTempDir(async (dir) => {
+      const options = { secretsPath: join(dir, 'api-keys.json'), getCodec: slowCodec() }
+      const service = await SettingsService.open(join(dir, 'settings.json'), options)
+      await service.save({ ...service.getCurrent(), tavilyApiKey: 'older' })
+
+      const loading = service.load()
+      const saving = service.save({ ...service.getCurrent(), tavilyApiKey: 'newer' })
+
+      expect((await loading).tavilyApiKey).toBe('newer')
+      await saving
+      expect(service.getCurrent().tavilyApiKey).toBe('newer')
+    })
+  })
+
+  it('leaves the saved files alone when encrypting fails, and saves again after', async () => {
+    await withTempDir(async (dir) => {
+      const path = join(dir, 'settings.json')
+      const secretsPath = join(dir, 'api-keys.json')
+      const codec = fakeCodec()
+      let working = true
+      const options = {
+        secretsPath,
+        getCodec: () => ({ ...codec, encode: async (text: string) => {
+          if (!working) throw new Error('Keychain locked')
+          return codec.encode(text)
+        } })
+      }
+      const service = await SettingsService.open(path, options)
+      await service.save({ ...service.getCurrent(), tavilyApiKey: 'tvly-kept' })
+      const before = [readFileSync(path, 'utf-8'), readFileSync(secretsPath, 'utf-8')]
+
+      working = false
+      await expect(service.save({ ...service.getCurrent(), serpApiKey: 'serp-new' })).rejects.toThrow('Keychain locked')
+      expect([readFileSync(path, 'utf-8'), readFileSync(secretsPath, 'utf-8')]).toEqual(before)
+      expect(before[0]).not.toContain('serp-new')
+
+      working = true
+      await service.save(service.getCurrent())
+      const reopened = (await SettingsService.open(path, options)).getCurrent()
+      expect([reopened.tavilyApiKey, reopened.serpApiKey]).toEqual(['tvly-kept', 'serp-new'])
     })
   })
 })

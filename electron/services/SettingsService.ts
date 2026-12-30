@@ -24,6 +24,7 @@ import { DEFAULT_IMAGE_MODELS, isImageGenerationProvider } from '../../src/lib/t
 import { DEFAULT_MAX_VIDEO_SECONDS, DEFAULT_VIDEO_MODEL, MAX_VIDEO_SECONDS_LIMIT } from '../../src/lib/toolVideos'
 import { DEFAULT_REASONING_EFFORT, isReasoningEffort } from '../../src/lib/reasoningEffort'
 import { describeError, log } from '../lib/log'
+import { SerialQueue } from '../lib/serialQueue'
 
 const DEFAULT_SETTINGS: Settings = {
   activeProvider: DEFAULT_PROVIDER,
@@ -120,10 +121,10 @@ function writeFileAtomic(path: string, content: string): void {
 export interface SecretCodec {
   /** False when the system has no keychain to encrypt with. */
   encrypted: boolean
-  encode(text: string): string
-  decode(data: string): string
+  encode(text: string): string | Promise<string>
+  decode(data: string): string | Promise<string>
   /** For a codec that can't encrypt: reads a key file saved encrypted earlier, when possible here. */
-  decodeEncrypted?(data: string): string
+  decodeEncrypted?(data: string): string | Promise<string>
 }
 
 interface SecretField {
@@ -172,7 +173,7 @@ export interface SettingsServiceOptions {
   /** Where encrypted API keys are kept; without it (or a codec) keys stay in settings.json. */
   secretsPath?: string
   /** Called on each save and load, since the keychain may only be ready after app start. */
-  getCodec?: () => SecretCodec
+  getCodec?: () => SecretCodec | Promise<SecretCodec>
   /** Environment for `${env:NAME}` key references; defaults to process.env. */
   env?: Record<string, string | undefined>
 }
@@ -184,6 +185,9 @@ export interface SettingsServiceOptions {
  * API keys are written to a separate key file, encrypted, when a codec that
  * can encrypt is available; settings.json then holds them blank. Keys written
  * as `${env:NAME}` stay in settings.json and are read from the environment.
+ *
+ * Encrypting takes a moment, so files are read and written one after another,
+ * in order. A save applies to the running app at once, before it is written.
  *
  * The caller (IPC handler) is responsible for applying side effects
  * like setting the workspace path — this service just manages data.
@@ -199,12 +203,21 @@ export class SettingsService {
   private asideKeysMerged = false
   /** Set once a corrupt settings file has been copied aside, so repeat loads don't copy it again. */
   private keptCorruptCopy = false
+  private files = new SerialQueue()
+  /** Counts saves, so a load that was already reading doesn't undo a newer one. */
+  private saves = 0
 
-  constructor(settingsPath: string, options: SettingsServiceOptions = {}) {
+  private constructor(settingsPath: string, options: SettingsServiceOptions) {
     this.settingsPath = settingsPath
     this.options = options
-    this.currentSettings = this.loadFromDisk()
-    this.resolvedSettings = this.resolveKeys(this.currentSettings)
+    this.currentSettings = sanitizeSettings(undefined)
+    this.resolvedSettings = this.currentSettings
+  }
+
+  static async open(settingsPath: string, options: SettingsServiceOptions = {}): Promise<SettingsService> {
+    const service = new SettingsService(settingsPath, options)
+    await service.load()
+    return service
   }
 
   /** Settings as the user entered them, `${env:NAME}` key references included (for the Settings panel). */
@@ -218,21 +231,44 @@ export class SettingsService {
   }
 
   /** Whether API keys are saved encrypted rather than as plain text. */
-  keysEncrypted(): boolean {
-    return this.secretStorage() !== null
+  async keysEncrypted(): Promise<boolean> {
+    return await this.secretStorage() !== null
   }
 
-  load(): Settings {
-    this.currentSettings = this.loadFromDisk()
-    this.resolvedSettings = this.resolveKeys(this.currentSettings)
-    return this.currentSettings
+  load(): Promise<Settings> {
+    const savesBefore = this.saves
+    return this.files.run(async () => {
+      const loaded = await this.loadFromDisk()
+      if (this.saves === savesBefore) this.apply(loaded)
+      return this.currentSettings
+    })
   }
 
-  save(settings: Settings): Settings {
+  /** Applies the settings at once; resolves when they are on disk. */
+  save(settings: Settings): Promise<Settings> {
     const sanitized = sanitizeSettings(settings)
-    const storage = this.secretStorage()
+    this.saves += 1
+    this.apply(sanitized)
+    return this.files.run(async () => {
+      await this.write(sanitized)
+      return sanitized
+    })
+  }
+
+  /** Resolves once every save so far has been written (or has failed). */
+  saved(): Promise<void> {
+    return this.files.idle()
+  }
+
+  private apply(settings: Settings): void {
+    this.currentSettings = settings
+    this.resolvedSettings = this.resolveKeys(settings)
+  }
+
+  /** Only from inside the `files` queue. */
+  private async write(sanitized: Settings): Promise<void> {
+    const storage = await this.secretStorage()
     if (storage) {
-      this.setAsideUnreadableKeys(storage.path)
       const onDisk = cloneSettings(sanitized)
       const secrets: Record<string, string> = {}
       for (const field of SECRET_FIELDS) {
@@ -241,11 +277,11 @@ export class SettingsService {
         secrets[field.id] = value
         field.set(onDisk, '')
       }
+      // Encrypted before any file is touched, in case that fails.
+      const data = await storage.codec.encode(JSON.stringify(secrets))
+      this.setAsideUnreadableKeys(storage.path)
       // Keys first: if the settings write then fails, the old file still has them.
-      writeFileAtomic(storage.path, JSON.stringify({
-        encrypted: true,
-        data: storage.codec.encode(JSON.stringify(secrets))
-      }))
+      writeFileAtomic(storage.path, JSON.stringify({ encrypted: true, data }))
       if (this.asideKeysMerged) {
         rmSync(asidePath(storage.path), { force: true })
         this.asideKeysMerged = false
@@ -256,20 +292,17 @@ export class SettingsService {
       // A key file this system can read was merged on load, so its keys are
       // in settings.json now; left behind, it would put back keys cleared
       // since. One it can't read (another session's keychain) is kept.
-      if (this.options.secretsPath && this.canReadOldKeyFile()) {
+      if (this.options.secretsPath && await this.canReadOldKeyFile()) {
         rmSync(this.options.secretsPath, { force: true })
       }
     }
-    this.currentSettings = sanitized
-    this.resolvedSettings = this.resolveKeys(sanitized)
-    return sanitized
   }
 
-  private secretStorage(): { path: string; codec: SecretCodec } | null {
+  private async secretStorage(): Promise<{ path: string; codec: SecretCodec } | null> {
     const { secretsPath, getCodec } = this.options
     if (!secretsPath || !getCodec) return null
     try {
-      const codec = getCodec()
+      const codec = await getCodec()
       return codec.encrypted ? { path: secretsPath, codec } : null
     } catch {
       return null
@@ -277,9 +310,9 @@ export class SettingsService {
   }
 
   /** Whether a codec that can't encrypt can still read a key file saved encrypted earlier. */
-  private canReadOldKeyFile(): boolean {
+  private async canReadOldKeyFile(): Promise<boolean> {
     try {
-      return typeof this.options.getCodec?.().decodeEncrypted === 'function'
+      return typeof (await this.options.getCodec?.())?.decodeEncrypted === 'function'
     } catch {
       return false
     }
@@ -289,7 +322,7 @@ export class SettingsService {
    * Keys from the encrypted key file, and from one set aside earlier that can
    * be read again; empty when there is none or it can't be read here.
    */
-  private readSecrets(): Record<string, string> {
+  private async readSecrets(): Promise<Record<string, string>> {
     const { secretsPath, getCodec } = this.options
     this.keyFileUnreadable = false
     this.asideKeysMerged = false
@@ -298,7 +331,7 @@ export class SettingsService {
     let secrets: Record<string, string> = {}
     if (existsSync(secretsPath)) {
       try {
-        secrets = this.decodeSecrets(secretsPath, getCodec())
+        secrets = await this.decodeSecrets(secretsPath, await getCodec())
       } catch (err) {
         // The keychain is not available right now, or it is another computer's
         // or user's (a copied portable folder, say): the keys have to be
@@ -309,7 +342,7 @@ export class SettingsService {
     }
     if (existsSync(asidePath(secretsPath))) {
       try {
-        secrets = { ...this.decodeSecrets(asidePath(secretsPath), getCodec()), ...secrets }
+        secrets = { ...await this.decodeSecrets(asidePath(secretsPath), await getCodec()), ...secrets }
         this.asideKeysMerged = true
       } catch {
         // Still not readable here; it stays for when it is.
@@ -318,14 +351,14 @@ export class SettingsService {
     return secrets
   }
 
-  private decodeSecrets(path: string, codec: SecretCodec): Record<string, string> {
+  private async decodeSecrets(path: string, codec: SecretCodec): Promise<Record<string, string>> {
     const decode = codec.encrypted
       ? (data: string) => codec.decode(data)
       : codec.decodeEncrypted ? (data: string) => codec.decodeEncrypted!(data) : null
     if (!decode) throw new Error('Encryption is not available')
     const file = JSON.parse(readFileSync(path, 'utf-8')) as { data?: unknown }
     if (typeof file.data !== 'string') return {}
-    const parsed = JSON.parse(decode(file.data)) as unknown
+    const parsed = JSON.parse(await decode(file.data)) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     return Object.fromEntries(
       Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
@@ -360,7 +393,8 @@ export class SettingsService {
     return resolved
   }
 
-  private loadFromDisk(): Settings {
+  /** Only from inside the `files` queue: it may move keys to where they belong. */
+  private async loadFromDisk(): Promise<Settings> {
     try {
       if (existsSync(this.settingsPath)) {
         // Notepad and PowerShell can save a byte order mark, which JSON doesn't allow.
@@ -374,13 +408,13 @@ export class SettingsService {
           const value = field.get(settings)
           return value.length > 0 && !isApiKeyReference(value)
         })
-        const keysFromFile = this.addSavedKeys(settings)
-        const encrypting = this.secretStorage() !== null
+        const keysFromFile = await this.addSavedKeys(settings)
+        const encrypting = await this.secretStorage() !== null
         // Or the other way: a key file that can be read but no longer
         // written encrypted (see safeStorageCodec) moves into settings.json.
         if (((hasPlainKeys || this.asideKeysMerged) && encrypting) || (keysFromFile > 0 && !encrypting)) {
           try {
-            return this.save(settings)
+            await this.write(settings)
           } catch (err) {
             log.warn('SettingsService', 'Could not move API keys to their storage', describeError(err))
           }
@@ -403,13 +437,13 @@ export class SettingsService {
     }
     // Saved keys still apply, so the next save doesn't drop them from the key file.
     const defaults = sanitizeSettings(undefined)
-    this.addSavedKeys(defaults)
+    await this.addSavedKeys(defaults)
     return defaults
   }
 
   /** Fills blank key fields from the encrypted key file; returns how many it filled. */
-  private addSavedKeys(settings: Settings): number {
-    const secrets = this.readSecrets()
+  private async addSavedKeys(settings: Settings): Promise<number> {
+    const secrets = await this.readSecrets()
     let filled = 0
     for (const field of SECRET_FIELDS) {
       const saved = secrets[field.id]

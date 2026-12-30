@@ -44,7 +44,7 @@
 
 ## Building from source
 
-**Requirements:** Node.js 22.12 or newer (24 recommended; Electron 44 bundles Node 24) and npm.
+**Requirements:** Node.js 22.12 or newer (24 recommended; Electron 45 bundles Node 24) and npm.
 
 ```bash
 git clone https://github.com/daniella256k/red-ledger.git
