@@ -390,6 +390,74 @@ export function editedLines(updated: string, replacements: Replacement[]): { lin
   }
 }
 
+const MAX_ASKED_PLACES = 3
+/** Lines before and after, for one place or for each of several: a system dialog must fit the screen. */
+const MAX_ASKED_LINES = { one: 6, several: 2 }
+const MAX_ASKED_CHARS = 120
+
+/** A line for a system dialog: short, and without characters that could disguise it. */
+function askedLine(line: string, column: number): string {
+  const start = line.length <= MAX_ASKED_CHARS ? 0 : Math.max(0, Math.min(column - 30, line.length - MAX_ASKED_CHARS))
+  const end = Math.min(line.length, start + MAX_ASKED_CHARS)
+  return `${start > 0 ? '...' : ''}${line.slice(start, end)}${end < line.length ? '...' : ''}`
+    .replace(/\t/g, '  ')
+    .replace(/[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '?')
+}
+
+/**
+ * The first few changes as whole lines, "-" before and "+" after, for asking
+ * the user. Whatever is left out is counted, so nothing is hidden unsaid.
+ */
+export function describeChanges(content: string, replacements: Replacement[]): string {
+  const lineStart = (offset: number) => (offset === 0 ? 0 : content.lastIndexOf('\n', offset - 1) + 1)
+  const lineEnd = (offset: number) => {
+    const at = content.indexOf('\n', offset)
+    return at === -1 ? content.length : at
+  }
+
+  // Changes on the same line are shown as one.
+  const groups: Array<{ from: number; to: number; parts: Replacement[] }> = []
+  let next = 0
+  for (; next < replacements.length; next++) {
+    const part = replacements[next]
+    const last = groups[groups.length - 1]
+    const from = lineStart(part.start)
+    // Whole lines stay whole; anything else runs on into the line after it.
+    const wholeLines = part.start === from && part.end > part.start && content[part.end - 1] === '\n'
+      && (part.text === '' || part.text.endsWith('\n'))
+    const to = wholeLines ? part.end : lineEnd(part.end)
+    if (last && part.start < last.to) {
+      last.parts.push(part)
+      last.to = Math.max(last.to, to)
+    } else if (groups.length < MAX_ASKED_PLACES) {
+      groups.push({ from, to, parts: [part] })
+    } else {
+      break
+    }
+  }
+
+  const maxLines = groups.length === 1 ? MAX_ASKED_LINES.one : MAX_ASKED_LINES.several
+  const list = (sign: string, text: string, column: number) => {
+    if (text === '') return []
+    const lines = text.replace(/\r?\n$/, '').split(/\r?\n/)
+    const shown = lines.slice(0, maxLines).map((line, index) => `${sign} ${askedLine(line, index === 0 ? column : 0)}`)
+    const more = lines.length - shown.length
+    return more > 0 ? [...shown, `${sign} ... ${more} more line${more === 1 ? '' : 's'}`] : shown
+  }
+  const starts = linesAt(content, groups.map(({ from }) => from))
+  const described = groups.map(({ from, to, parts }, index) => {
+    const after = applyReplacements(
+      content.slice(from, to),
+      parts.map((part) => ({ start: part.start - from, end: part.end - from, text: part.text }))
+    )
+    const column = parts[0].start - from
+    return [`Line ${starts[index]}:`, ...list('-', content.slice(from, to), column), ...list('+', after, column)].join('\n')
+  })
+  const left = replacements.length - next
+  if (left > 0) described.push(`And ${left} more change${left === 1 ? '' : 's'} in this file.`)
+  return described.join('\n\n')
+}
+
 // ─── Why it wasn't found ─────────────────────────────────────────────────────
 
 export interface Miss {

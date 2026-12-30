@@ -33,6 +33,9 @@ const TRAVERSAL_PATTERNS = [
   /^\/\/\*\//      // Alternative UNC
 ]
 
+/** Refused below as well; told apart so the message says what to send instead. */
+const FULL_PATH = /^(?:[/\\]|~[/\\]|[A-Za-z]:[/\\])/
+
 // eslint-disable-next-line no-control-regex -- intentional: rejects control chars in paths
 const CONTROL_CHARS = /[\x00-\x1F\x80-\x9F]/
 const WINDOWS_INVALID = /[<>:"|?*]/
@@ -96,6 +99,13 @@ export function resolveWorkspacePath(workspaceRoot: string, relativePath: string
   // Reject control characters
   if (CONTROL_CHARS.test(relativePath)) {
     throw new PathJailError('PATH_TRAVERSAL', 'Path contains control characters')
+  }
+
+  if (FULL_PATH.test(relativePath)) {
+    throw new PathJailError(
+      'PATH_TRAVERSAL',
+      'That is a full path. Use one relative to the workspace folder, such as "notes/plan.md"; "." is the folder itself.'
+    )
   }
 
   // Reject Windows-invalid characters (on Windows)

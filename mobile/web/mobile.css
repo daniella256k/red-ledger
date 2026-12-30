@@ -88,6 +88,17 @@
   overflow-x: hidden;
 }
 
+/* The collapse button is small; the area around it counts too, up to the edge of the chat. */
+.mobile-app .message-collapse-toggle {
+  position: relative;
+}
+
+.mobile-app .message-collapse-toggle::after {
+  position: absolute;
+  inset: -10px -1px -10px -17px;
+  content: "";
+}
+
 /* On the edge of the panel, without sticking out of the chat. */
 .mobile-app .assistant-collapse-anchor {
   right: 2px;

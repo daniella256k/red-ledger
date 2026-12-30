@@ -2,6 +2,7 @@ import type { BrowserWindow } from 'electron'
 import type { ToolDefinition } from '../providers/base'
 import type { ToolCall } from '../../../src/types'
 import type { WorkspaceService } from '../../services/WorkspaceService'
+import { PathJailError } from '../../services/pathJail'
 import { parseMcpToolName } from '../../../src/lib/mcpConfig'
 import type { MermaidSyntaxError } from '../../../src/lib/mermaidDrawing'
 
@@ -189,5 +190,13 @@ export async function dispatchTool(
 ): Promise<unknown> {
   const entry = tools.get(toolCall.name)
   if (!entry) throw new Error(`Unknown tool: ${toolCall.name}`)
+  // Arguments that don't parse arrive as { _raw } alone (see the OpenAI provider).
+  const args: Record<string, unknown> = toolCall.arguments ?? {}
+  if (typeof args._raw === 'string' && Object.keys(args).length === 1) {
+    throw new PathJailError(
+      'INVALID_INPUT',
+      `The arguments of ${toolCall.name} were not valid JSON, or were cut off, so nothing was done. Send the call again; if the text is long, split it over several smaller calls.`
+    )
+  }
   return entry.execute(toolCall.arguments, context)
 }

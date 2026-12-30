@@ -404,7 +404,9 @@ export class WorkspaceService {
     relativePath: string,
     content: string,
     /** The text `content` was made from; the edit fails if the file has changed since. */
-    basedOn?: string
+    basedOn?: string,
+    /** The change in a few lines, for the question Strict Mode asks. */
+    describe?: () => string
   ): Promise<void> {
     const { fullPath, fileExists } = this.resolveWriteTarget(relativePath)
     if (!fileExists) {
@@ -418,7 +420,7 @@ export class WorkspaceService {
         defaultId: 0,
         title: 'File Edit Request',
         message: `The assistant wants to edit: ${relativePath}`,
-        detail: 'Do you want to allow this file edit?'
+        detail: `${describe ? `${describe()}\n\n` : ''}Do you want to allow this file edit?`
       })
       if (confirmed.response === 0) {
         throw new PathJailError('USER_DENIED', 'User denied file edit')

@@ -220,7 +220,6 @@ describe('edit_file on text that is not there', () => {
     await expect(run('edit_file', { path: 'a.txt', old_string: 'sum' })).rejects.toThrow('set new_string to ""')
     await expect(run('edit_file', { path: 'a.txt', old_string: '', new_string: 'x' })).rejects.toThrow('append_file')
     await expect(run('edit_file', { path: 'a.txt', edits: [] })).rejects.toThrow('one edit per call')
-    await expect(run('edit_file', { _raw: '{"path": "a.t' })).rejects.toThrow('not valid JSON')
     expect(read()).toBe(CODE)
   })
 
@@ -236,6 +235,74 @@ describe('edit_file on text that is not there', () => {
     const strict = await edit('the secret word is unknown', 'x')
     expect(strict).toMatchObject({ error: expect.stringContaining('line 1') })
     expect(JSON.stringify([strict, await edit('the secret', 'a secret')])).not.toContain('swordfish')
+  })
+})
+
+describe('what Strict Mode asks about an edit', () => {
+  const ask = async (text: string, args: Record<string, unknown>) => {
+    write(text)
+    workspace = new WorkspaceService(() => ({ ...sanitizeSettings(undefined), strictMode: true }))
+    workspace.setWorkspacePath(root)
+    let detail = ''
+    const editFile = workspace.editFile.bind(workspace)
+    vi.spyOn(workspace, 'editFile').mockImplementation((_dialog, ...rest) => editFile({
+      showMessageBox: async (options) => {
+        detail = options.detail ?? ''
+        return { response: 0 }
+      }
+    }, ...rest))
+    await expect(run('edit_file', { path: 'a.txt', ...args })).rejects.toMatchObject({ code: 'USER_DENIED' })
+    expect(read()).toBe(text)
+    return detail
+  }
+
+  it('shows the whole lines before and after', async () => {
+    expect(await ask(CODE, { old_string: 'sum = 0', new_string: 'sum = 1\n  let count = 0' }))
+      .toBe('Line 2:\n-   let sum = 0\n+   let sum = 1\n+   let count = 0\n\nDo you want to allow this file edit?')
+    expect(await ask('one\r\ntwo\r\nthree\r\n', { old_string: 'two\n', new_string: '' })).toContain('Line 2:\n- two\n\n')
+    // Taking out a line break joins two lines.
+    expect(await ask('one\ntwo\nthree\n', { old_string: 'two\n', new_string: 'two' })).toContain('- two\n- three\n+ twothree\n')
+  })
+
+  it('counts what it leaves out', async () => {
+    const places = await ask('a\n'.repeat(10), { old_string: 'a', new_string: 'b', replace_all: true })
+    expect(places).toContain('Line 3:\n- a\n+ b\n\nAnd 7 more changes in this file.')
+    expect(await ask('a\n', { old_string: 'a', new_string: 'b\n'.repeat(20) + 'c' })).toContain('+ ... 15 more lines')
+    // Fewer lines each when there are several places, so the question fits the screen.
+    const both = await ask('a\n-\na\n', { old_string: 'a', new_string: 'b\n'.repeat(20) + 'c', replace_all: true })
+    expect(both.split('+ ... 19 more lines')).toHaveLength(3)
+    // Two on one line are one place.
+    expect(await ask('a a\n', { old_string: 'a', new_string: 'b', replace_all: true })).toContain('Line 1:\n- a a\n+ b b\n\nDo')
+  })
+
+  it('shortens long lines around the change, and shows characters that could disguise it', async () => {
+    const detail = await ask(`${'x'.repeat(900)}needle${'y'.repeat(900)}`, { old_string: 'needle', new_string: 'thr\u202eead' })
+    expect(detail).toContain('needle')
+    expect(detail).toContain('thr?ead')
+    expect(Math.max(...detail.split('\n').map((line) => line.length))).toBeLessThan(130)
+  })
+})
+
+describe('calls that can not be run', () => {
+  it('says so when the arguments were cut off, whatever the tool', async () => {
+    for (const name of ['edit_file', 'grep_files']) {
+      await expect(run(name, { _raw: '{"path": "a.t' })).rejects.toMatchObject({
+        code: 'INVALID_INPUT',
+        message: expect.stringContaining(`The arguments of ${name} were not valid JSON, or were cut off`)
+      })
+    }
+  })
+
+  it('asks for a path inside the workspace when given a full one', async () => {
+    write('one')
+    for (const path of [join(root, 'a.txt'), 'C:\\Users\\a.txt', '/home/a.txt', '\\\\server\\a.txt', '~/a.txt']) {
+      await expect(run('edit_file', { path, old_string: 'one', new_string: 'two' })).rejects.toMatchObject({
+        code: 'PATH_TRAVERSAL',
+        message: expect.stringContaining('relative to the workspace folder')
+      })
+    }
+    await expect(run('edit_file', { path: '../a.txt', old_string: 'one', new_string: 'two' })).rejects.toMatchObject({ code: 'PATH_TRAVERSAL' })
+    expect(read()).toBe('one')
   })
 })
 

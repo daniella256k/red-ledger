@@ -2,7 +2,7 @@ import { registerTool } from './registry'
 import { toolDialog } from './toolDialog'
 import { requireObjectArgs, requireStringArg, withKnownNames } from './args'
 import { PathJailError } from '../../services/pathJail'
-import { applyReplacements, editedLines, explainMiss, planEdit, type EditPlan } from './editMatch'
+import { applyReplacements, describeChanges, editedLines, explainMiss, planEdit, type EditPlan } from './editMatch'
 
 /** What other apps' edit tools call these; models trained on those mix them up. */
 const OTHER_NAMES = {
@@ -85,8 +85,6 @@ function checkInput(input: Record<string, unknown>): void {
   const refuse = (message: string): never => {
     throw new PathJailError('INVALID_INPUT', message)
   }
-  // Arguments that don't parse arrive as { _raw } (see the OpenAI provider).
-  if (typeof input._raw === 'string') refuse('The arguments of edit_file were not valid JSON, or were cut off, so nothing was changed. Send the call again; for a long edit, make several smaller ones.')
   if (Array.isArray(input.edits)) refuse('edit_file makes one edit per call: send path, old_string and new_string, and call it again for each other edit.')
   if (input.old_string === '') refuse('old_string is empty. To add text, use a line next to it as old_string and repeat that line in new_string, or use append_file; to fill an empty file, use write_file.')
   if (input.new_string === undefined && typeof input.old_string === 'string') refuse('edit_file requires a "new_string" string argument. To delete old_string, set new_string to "".')
@@ -159,7 +157,7 @@ registerTool({
     if (updated === content) {
       return { error: `That edit changes nothing: "${path}" already reads that way, and keeps its own line breaks.`, path }
     }
-    await workspace.editFile(adapter, path, updated, content)
+    await workspace.editFile(adapter, path, updated, content, () => describeChanges(content, plan.replacements))
 
     const { lines, notShown } = editedLines(updated, plan.replacements)
     return {
