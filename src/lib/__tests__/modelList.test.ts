@@ -49,6 +49,13 @@ describe('all models', () => {
     ])
   })
 
+  it('keep OpenRouter\'s ~ shortcuts with their maker', () => {
+    expect(groupModels(['~google/gemini-latest', 'anthropic/claude-a', 'google/gemini-a'], []).map((group) => [group.label, group.models])).toEqual([
+      ['Anthropic', ['anthropic/claude-a']],
+      ['Google', ['~google/gemini-latest', 'google/gemini-a']]
+    ])
+  })
+
   it('are one list when no name has a maker', () => {
     expect(groupModels(['a', 'b'], [])).toEqual([{ key: 'maker:', label: 'All models', models: ['a', 'b'] }])
   })

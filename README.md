@@ -1,38 +1,94 @@
 <p align="center">
-  <img src="build/icon.png" alt="Red Ledger logo" width="88">
+  <img src="docs/banner.png" alt="Red Ledger: a local-first chat app for LLMs and your files" width="100%">
 </p>
 
-<h1 align="center">Red Ledger</h1>
-
 <p align="center">
-  A local-first desktop chat app for working with LLMs and your files.<br>
-  No accounts, no cloud sync, no telemetry. Your settings and chats stay on your machine.
+  <img src="docs/badges/runs-on.png" alt="Runs on Windows, macOS, Linux and Android" height="23">
+  <img src="docs/badges/account.png" alt="Account: none" height="23">
+  <a href="LICENSE"><img src="docs/badges/license.png" alt="License: MIT" height="23"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/daniella256k/red-ledger/releases">Download</a> |
   <a href="#getting-started">Getting started</a> |
+  <a href="#android">Android</a> |
   <a href="#building-from-source">Build from source</a> |
   <a href="#reference">Reference</a>
 </p>
 
-![Red Ledger in dark mode: chat list on the left, a conversation in the middle, and the context profile editor on the right](docs/screenshot.jpg)
+<p align="center">
+  <img src="docs/screenshots.png" alt="Red Ledger in light and dark mode: a chat about a balcony garden beside its context notes, an electricity chart beside the workspace files, and two chats on a phone" width="100%">
+</p>
 
-## Highlights
+<table align="center">
+  <tr>
+    <td align="center" width="212">
+      <img src="docs/icons/monitor.svg" alt="" width="28" height="28"><br>
+      <a href="https://github.com/daniella256k/red-ledger/releases"><strong>Windows</strong></a><br>
+      <sub>Installer or portable</sub>
+    </td>
+    <td align="center" width="212">
+      <img src="docs/icons/laptop.svg" alt="" width="28" height="28"><br>
+      <a href="https://github.com/daniella256k/red-ledger/releases"><strong>macOS</strong></a><br>
+      <sub>Apple silicon and Intel</sub>
+    </td>
+    <td align="center" width="212">
+      <img src="docs/icons/terminal.svg" alt="" width="28" height="28"><br>
+      <a href="https://github.com/daniella256k/red-ledger/releases"><strong>Linux</strong></a><br>
+      <sub>AppImage or .deb</sub>
+    </td>
+    <td align="center" width="212">
+      <img src="docs/icons/smartphone.svg" alt="" width="28" height="28"><br>
+      <a href="https://github.com/daniella256k/red-ledger/releases"><strong>Android</strong></a><br>
+      <sub>APK, Android 8 and up</sub>
+    </td>
+  </tr>
+</table>
 
-**Bring your own model.** OpenAI, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible server (llama.cpp, vLLM, Jan, a self-hosted gateway). Star your favorite models for one-click switching.
+## What it does
 
-**Works with your files.** Point a chat at a folder and the model can read, write, edit, search and move files inside it, and nowhere else. Every reply's file changes can be undone in one click.
+No accounts, no cloud sync, no telemetry. Your settings and chats stay on your device.
 
-**Research tools built in.** Web search, Wikipedia, page fetching, diagrams, and optional image and video generation. Add more through MCP servers.
+<table>
+  <tr>
+    <td width="282" valign="top">
+      <img src="docs/icons/plug.svg" alt="" width="28" height="28"><br>
+      <strong>Any model</strong><br>
+      OpenAI, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible server.
+    </td>
+    <td width="282" valign="top">
+      <img src="docs/icons/folder-open.svg" alt="" width="28" height="28"><br>
+      <strong>Your files</strong><br>
+      Reads and edits one folder, and nowhere else. Undo a reply's changes in one click.
+    </td>
+    <td width="282" valign="top">
+      <img src="docs/icons/globe.svg" alt="" width="28" height="28"><br>
+      <strong>Research</strong><br>
+      Web search, Wikipedia, page reading and diagrams, plus optional images and video.
+    </td>
+  </tr>
+  <tr>
+    <td width="282" valign="top">
+      <img src="docs/icons/paperclip.svg" alt="" width="28" height="28"><br>
+      <strong>Attachments</strong><br>
+      PDFs, Word, spreadsheets, code, images and audio.
+    </td>
+    <td width="282" valign="top">
+      <img src="docs/icons/git-branch.svg" alt="" width="28" height="28"><br>
+      <strong>Every version</strong><br>
+      Retry, edit and fork without losing a message.
+    </td>
+    <td width="282" valign="top">
+      <img src="docs/icons/book-open.svg" alt="" width="28" height="28"><br>
+      <strong>Context profiles</strong><br>
+      Your notes and instructions, one set per chat.
+    </td>
+  </tr>
+</table>
 
-**Attach almost anything.** Code and text files, PDFs, Word documents, spreadsheets (Excel, OpenDocument, Numbers, CSV), images for vision models and recordings for models that take audio.
+Replies run in the background, so several chats can work at once. Long chats can be compacted into a summary when the model's window fills up, and MCP servers add more tools.
 
-**Chats that keep up.** Replies run in the background, so several chats can work at once while you read or write elsewhere. Retry and Edit keep every version of a message, and Fork copies a branch into a new chat.
-
-**Long chats stay usable.** A context meter shows how full the model's window is, and Compact (manual or automatic) swaps old history for a summary.
-
-**Context profiles.** Keep sets of system, user and org notes, and pick one per chat.
+> **Maintenance mode:** Red Ledger is considered complete as of 1.12.0. No new features are planned, and updates will be rare.
 
 ## Getting started
 
@@ -41,6 +97,23 @@
 3. **Open a workspace (optional).** In the **Workspace** tab, choose a folder the model is allowed to work in. Each chat remembers its own folder.
 4. **Fill in your context (optional).** The **Context** panel on the right holds your system prompt plus notes about you and your organization. They are sent with every message in chats that use that profile.
 5. **Start chatting.** Pick a model under the message box and send.
+
+## Android
+
+Red Ledger for Android is the same app with a layout made for phones: the same providers, tools, attachments and context profiles. It needs Android 8 or later on a 64-bit ARM phone.
+
+1. Download `Red-Ledger-Mobile-<version>-arm64.apk` from the [Releases](https://github.com/daniella256k/red-ledger/releases) page on your phone.
+2. Open it, and allow your browser or file app to install apps when Android asks.
+3. Add a provider in **Settings**, as on the desktop.
+
+What's different on a phone:
+
+- **Chats stay on the phone.** They don't sync with the desktop app. Export and import move single chats.
+- **There is no backup.** Android doesn't back up the app's chats, and uninstalling it deletes them.
+- **Workspaces are folders inside the app.** You copy files in and share them out.
+- **MCP servers need a web address.** Ones that run as a program on your computer can't run on a phone.
+
+Updates install over the app and keep its chats, as long as they come from this Releases page. To build it yourself, see [mobile/README.md](mobile/README.md).
 
 ## Building from source
 
@@ -143,6 +216,7 @@ The model can call these tools during a conversation, up to 75 calls per turn. I
 | `move_file` | Move or rename a file within the workspace (never overwrites) |
 | `grep_files` | Search workspace file contents, literal or regex, respecting `.gitignore` |
 | `list_files` | List the workspace tree (up to 1,000 entries, top levels first) |
+| `calculate` | Work out a math expression exactly instead of guessing |
 | `web_search` | Search the web (Tavily or SerpAPI) |
 | `org_search` | Web search limited to the Org Site set in Settings |
 | `wiki_search` | Search Wikipedia for article summaries |
@@ -205,7 +279,7 @@ Everything lives in the app's user data folder.
 | --- | --- |
 | `settings.json` | Settings |
 | `api-keys.json` | API keys, encrypted with the OS keychain (DPAPI on Windows) |
-| `conversations.db` | Chats, messages, images and file history (SQLite, WAL mode) |
+| `conversations.db` | Chats, messages, images, audio and file history (SQLite, WAL mode) |
 | `mcp-auth.json` | MCP sign-in tokens |
 
 **API keys.** Keys are kept out of `settings.json` and stored encrypted in `api-keys.json`. A key entered as `${env:NAME}` (for example `${env:OPENAI_API_KEY}`) is kept as written and read from the environment instead. Without a usable keychain (some Linux setups, including Electron's `basic_text` fallback, which protects nothing), keys stay in `settings.json` and Settings tells you so. Keys from earlier versions move to the right place on first launch. The keychain is tied to your OS account, so a copied profile or portable folder needs its keys entered again.
@@ -214,9 +288,11 @@ Everything lives in the app's user data folder.
 
 **File history.** Before a reply first changes a workspace file, the file's previous content is saved in `conversations.db` (gzipped, stored once per distinct content; files over 25 MB are skipped). **Undo file changes** on a reply restores those files and deletes files the reply created, after a confirmation that lists each file and warns about any changed since. History is deleted along with its reply or chat. Nothing is written next to your files.
 
-**Storage panel.** Settings > Storage shows the database size, chats sorted by size on disk and the largest images, with manual Remove, Compact database and Clear caches actions. Nothing is deleted automatically. Deleted chats and images leave free space inside the database until you compact it.
+**Storage panel.** Settings > Storage shows the database size, chats sorted by size on disk and the largest images, clips and recordings, with manual Remove, Compact database and Clear caches actions. Nothing is deleted automatically. Deleted chats and images leave free space inside the database until you compact it.
 
 **Schema upgrades.** The database records its schema version. Each upgrade step runs once, and a database from a newer Red Ledger is refused with a message rather than opened. There are no automatic backups, so copy `conversations.db` somewhere safe (with the app closed) before a big upgrade if you want one.
+
+**Upgrading to 1.12.** The first launch of 1.12 updates the database, and 1.11 can't open it afterwards. Nothing in your chats changes. Copy `conversations.db` first if you might go back.
 
 **Upgrading from 1.7.** The first launch of 1.8 converts the database in place, once (a few seconds for a large history): images move into the image store and every existing chat becomes a single branch. This can't be undone, and 1.7 can't read the converted database, so make a copy first if you might go back.
 
@@ -272,6 +348,7 @@ red-ledger/
 |   |-- styles/
 |   `-- types/
 |-- contexts/                        # Bundled prompt seeds
+|-- mobile/                          # Android app, built from the code above
 |-- build/                           # App icons
 |-- docs/                            # README images
 |-- electron.vite.config.ts

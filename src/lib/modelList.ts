@@ -29,9 +29,12 @@ export interface ModelGroup {
   models: string[]
 }
 
-/** The part of an id like "google/gemini" before the first slash; empty when it has none. */
+/**
+ * The part of an id like "google/gemini" before the first slash; empty when it has none.
+ * OpenRouter marks its "latest" shortcuts with a ~, as in "~google/gemini-latest".
+ */
 function makerOf(model: string): string {
-  return model.slice(0, Math.max(0, model.indexOf('/')))
+  return model.slice(0, Math.max(0, model.indexOf('/'))).replace(/^~/, '')
 }
 
 function makerLabel(maker: string): string {
