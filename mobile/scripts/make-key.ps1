@@ -12,4 +12,4 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $key)) { Write-Host 'No key was made
 Write-Host ''
 Write-Host "Made $key"
 Write-Host 'Back up that file, and keep its password in your password manager.'
-Write-Host 'Without both, updates can never be installed over this app. Never put either on GitHub.'
+Write-Host 'Without both, updates can never be installed over this app. RELEASING.md says where else they may go: only GitHub''s release-signing environment.'

@@ -3,7 +3,7 @@
 import { build } from 'esbuild'
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { NODE_OUT, RED_LEDGER, ROOT, fromRedLedger } from './config.mjs'
+import { NODE_OUT, PDF_CANVAS, RED_LEDGER, ROOT, fromRedLedger } from './config.mjs'
 
 const shim = (name) => resolve(ROOT, 'node', 'shims', name)
 const packageDir = (name) => resolve(RED_LEDGER, 'node_modules', name)
@@ -64,7 +64,7 @@ export async function buildNode() {
   copy(resolve(packageDir('pdf-parse'), 'LICENSE'), 'vendor/pdf-parse/LICENSE')
   // Only the plain-JavaScript geometry classes pdf.js needs; no native canvas.
   for (const file of ['geometry.js', 'LICENSE']) {
-    copy(resolve(packageDir('@napi-rs/canvas'), file), `node_modules/@napi-rs/canvas/${file}`)
+    copy(resolve(PDF_CANVAS, file), `node_modules/@napi-rs/canvas/${file}`)
   }
   writeFileSync(resolve(NODE_OUT, 'node_modules/@napi-rs/canvas/package.json'), JSON.stringify({ name: '@napi-rs/canvas', version: '0.0.0-geometry-only' }))
   // Where MermaidRenderer looks for it: <app path>/out/main.

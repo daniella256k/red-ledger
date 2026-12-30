@@ -1,7 +1,7 @@
 // Writes the licenses of everything the app ships, from what the two bundles really contain.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { RED_LEDGER, ROOT, WWW } from './config.mjs'
+import { PDF_CANVAS, RED_LEDGER, ROOT, WWW } from './config.mjs'
 
 /** Shipped, but not through a bundle. */
 const OTHERS = [
@@ -9,7 +9,7 @@ const OTHERS = [
   resolve(ROOT, 'node_modules/@capawesome/capacitor-nodejs'),
   resolve(RED_LEDGER, 'node_modules/better-sqlite3'),
   resolve(RED_LEDGER, 'node_modules/pdf-parse'),
-  resolve(RED_LEDGER, 'node_modules/@napi-rs/canvas'),
+  PDF_CANVAS,
   resolve(RED_LEDGER, 'node_modules/mermaid')
 ]
 

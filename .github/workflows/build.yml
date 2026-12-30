@@ -1,7 +1,10 @@
 name: Build
 
-# Every push to main (and every pull request) gets the checks. Tags (v*) and
-# manual runs also package the app for Windows, macOS and Linux.
+# Every push to main (and every pull request) gets the checks, desktop and
+# mobile. Tags (v*) and manual runs also package the app for Windows, macOS and
+# Linux and build the Android app. Only tags get the Android app signed (after
+# approval, see mobile/RELEASING.md) and everything put in one release-files
+# download.
 on:
   push:
     branches: [main]
@@ -32,6 +35,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check the tag against the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/check-release-tag.mjs "$GITHUB_REF_NAME"
+
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -59,9 +66,44 @@ jobs:
       - name: Check build output
         run: npm run check:build
 
+  # Mobile is built from the desktop app's own source, so a desktop change can break it.
+  check-mobile:
+    name: Mobile build, typecheck, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - name: Install deps
+        run: npm ci --ignore-scripts && npm ci --ignore-scripts --prefix mobile
+
+      - name: Build
+        working-directory: mobile
+        run: npm run build
+
+      - name: Typecheck
+        working-directory: mobile
+        run: npm run typecheck
+
+      - name: Test
+        working-directory: mobile
+        run: npm test
+
   package:
     name: Package (${{ matrix.platform }})
-    needs: check
+    needs: [check, check-mobile]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -134,5 +176,171 @@ jobs:
           path: |
             ${{ matrix.files }}
             dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # Builds the Android app without a signature. Packages from npm and Maven run
+  # here, so this job must never see the signing key.
+  android:
+    name: Build Android (unsigned)
+    needs: [check, check-mobile]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Not "latest": this image has the Java and build tools used below.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install deps
+        run: npm ci --ignore-scripts && npm ci --ignore-scripts --prefix mobile
+
+      # Node and SQLite for Android, checked against the sums in the script.
+      - name: Fetch prebuilt files
+        working-directory: mobile
+        run: npm run fetch
+
+      # Not on the image. The versions are the ones in mobile/README.md.
+      - name: Install Android NDK and CMake
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "cmake;3.22.1"'
+
+      - name: Build, test and assemble
+        working-directory: mobile
+        run: JAVA_HOME="$JAVA_HOME_25_X64" npm run release:build
+
+      - name: Collect files
+        working-directory: mobile
+        run: |
+          mkdir unsigned
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk unsigned/
+          cp dist/www/licenses.txt unsigned/LICENSES-Android.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: red-ledger-android-unsigned
+          path: mobile/unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs the Android app. The key is in the release-signing environment, which
+  # only opens for v* tags and after approval. Nothing from the repository or
+  # from npm runs here: only this file's own commands and Android's tools.
+  sign-android:
+    name: Sign Android
+    needs: android
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release-signing
+    permissions: {}
+    env:
+      BUILD_TOOLS: 37.0.0
+      # The key's public fingerprint. Android only updates an installed app that
+      # has the same one, so an app signed with any other key must not go out.
+      CERTIFICATE_SHA256: a8519856fddfd0f31f7075548768f6ed0bb302a0131240f69317ff72cc910bf0
+    steps:
+      - name: Download the unsigned app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: red-ledger-android-unsigned
+
+      - name: Check it is the app being released
+        run: |
+          details=$("$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging app-release-unsigned.apk)
+          id=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$details")
+          version=$(sed -n "s/^package: .* versionName='\([^']*\)'.*/\1/p" <<< "$details")
+          echo "$id $version"
+          [ "$id" = com.redledger.app ] || { echo "::error::The app's ID is $id, not com.redledger.app."; exit 1; }
+          case "$GITHUB_REF_NAME" in
+            "v$version" | "v$version-"*) ;;
+            *) echo "::error::The app is version $version, but the tag is $GITHUB_REF_NAME."; exit 1 ;;
+          esac
+          if grep -q '^application-debuggable' <<< "$details"; then echo '::error::This is a debug build.'; exit 1; fi
+          echo "APK=Red-Ledger-Mobile-$version-arm64.apk" >> "$GITHUB_ENV"
+
+      - name: Sign
+        env:
+          KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEY_BASE64" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo '::error::ANDROID_KEY_BASE64 or ANDROID_KEY_PASSWORD is missing from the release-signing environment.'
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/signing.p12"
+          trap 'rm -f "$key"' EXIT
+          printf "%s" "$KEY_BASE64" | base64 --decode --ignore-garbage > "$key"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$key" --ks-type PKCS12 --ks-key-alias red-ledger-mobile --ks-pass env:KEY_PASSWORD \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+            --out "$APK" app-release-unsigned.apk
+
+      - name: Check the signature
+        run: |
+          report=$("$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --print-certs "$APK")
+          echo "$report"
+          [ "$(grep -c 'certificate SHA-256 digest' <<< "$report")" = 1 ] && grep -q "certificate SHA-256 digest: $CERTIFICATE_SHA256" <<< "$report" \
+            || { echo '::error::The app is not signed with the Red Ledger key.'; exit 1; }
+          sha256sum "$APK" | tee SHA256SUMS.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: red-ledger-android
+          path: |
+            ${{ env.APK }}
+            LICENSES-Android.txt
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # One download with every file for the GitHub release and one checksum list.
+  release-files:
+    name: Collect release files
+    needs: [package, sign-android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Download every platform's files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: red-ledger-*
+          path: built
+
+      # GitHub puts a dot for each space in a release file's name, so the list
+      # names them that way too.
+      - name: Check and collect
+        run: |
+          rm -r built/red-ledger-android-unsigned
+          mkdir release
+          for folder in built/*/; do
+            (cd "$folder" && sha256sum --check SHA256SUMS.txt && rm SHA256SUMS.txt)
+            for file in "$folder"*; do
+              name=$(basename "$file")
+              mv --no-clobber "$file" "release/${name// /.}"
+              [ ! -e "$file" ] || { echo "::error::Two files are called $name."; exit 1; }
+            done
+          done
+          cd release
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: release/
           if-no-files-found: error
           retention-days: 7

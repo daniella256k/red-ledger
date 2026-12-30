@@ -23,8 +23,8 @@
     "test": "node scripts/test.mjs",
     "typecheck": "node ../node_modules/typescript/bin/tsc -p tsconfig.json",
     "dev": "node dev/server.mjs",
-    "android": "npm run build && node scripts/sync-android.mjs && powershell -ExecutionPolicy Bypass -File scripts/gradle.ps1 :app:assembleDebug",
+    "android": "npm run build && node scripts/sync-android.mjs && node scripts/gradle.mjs :app:assembleDebug",
     "phone": "node scripts/phone.mjs",
-    "release:build": "npm run build && npm test && npm run typecheck && node scripts/sync-android.mjs && powershell -ExecutionPolicy Bypass -File scripts/gradle.ps1 :app:assembleRelease"
+    "release:build": "npm run build && npm test && npm run typecheck && node scripts/sync-android.mjs && node scripts/gradle.mjs :app:assembleRelease"
   }
 }

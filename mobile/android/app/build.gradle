@@ -1,8 +1,8 @@
 apply plugin: 'com.android.application'
 
-// The version is the one in package.json: 1.2.3 is version code 10203.
+// The version is the one in package.json: 1.2.3 is version code 10203, and so is 1.2.3-rc.1.
 def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
-def (major, minor, patch) = appVersion.tokenize('.')*.toInteger()
+def (major, minor, patch) = appVersion.tokenize('-')[0].tokenize('.')*.toInteger()
 
 android {
     namespace = 'com.redledger.app'
@@ -23,7 +23,7 @@ android {
             resValue 'string', 'app_name', 'Red Ledger Test'
         }
         release {
-            // Signed afterwards by scripts/release.ps1, which asks for the key's password.
+            // Signed afterwards: by .github/workflows/build.yml, or here by scripts/release.ps1.
             resValue 'string', 'app_name', 'Red Ledger'
             minifyEnabled = false
         }

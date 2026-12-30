@@ -36,8 +36,8 @@ In the folder above, `npm ci --ignore-scripts`. Then here:
     npm run fetch
 
 `npm run fetch` downloads Node and SQLite for Android and checks them. Building
-the APK also needs Android Studio, with NDK 28.2.13676358 and CMake 3.22.1. The
-build scripts are written for Windows.
+the APK also needs Android Studio, with NDK 28.2.13676358 and CMake 3.22.1. On
+Linux, the Android SDK and a Java from 21 to 25 in `JAVA_HOME` do.
 
 ## Not the same as on a desktop
 
