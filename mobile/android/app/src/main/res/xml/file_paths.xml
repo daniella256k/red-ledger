@@ -3,4 +3,6 @@
 <paths>
     <files-path name="workspaces" path="workspaces/" />
     <cache-path name="clipboard" path="clipboard/" />
+    <!-- Where the camera app puts a picture taken for the chat. -->
+    <cache-path name="camera" path="camera/" />
 </paths>

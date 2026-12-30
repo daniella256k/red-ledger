@@ -2,7 +2,7 @@
  * Red Ledger's backend on Android: does what electron/main.ts does on a
  * desktop, with the same IPC adapters and services, minus windows and menus.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -45,7 +45,7 @@ process.env.HOME ??= dataDir
 mkdirSync(profileDir, { recursive: true })
 mkdirSync(workspacesDir, { recursive: true })
 // Left over from a run Android ended: picked files, half-saved exports.
-for (const name of ['exports', 'imports', 'clipboard']) rmSync(join(tmpdir(), name), { recursive: true, force: true })
+for (const name of ['exports', 'imports', 'clipboard', 'camera']) rmSync(join(tmpdir(), name), { recursive: true, force: true })
 
 initLog(join(profileDir, 'app.log'), { console: false })
 
@@ -221,23 +221,21 @@ function registerPageHandlers(): void {
     return path ? readFileSync(path, 'utf-8') : null
   })
 
-  ipcMain.handle('dialog:openAttachmentFiles', async () => {
-    const filePaths = await pickFiles(true)
-    if (filePaths.length === 0) return []
-    const { attachments, failed } = await runInBackground('parseAttachments', { filePaths })
-    if (failed.length > 0) {
-      await dialog.showMessageBox({
-        title: 'Attachment Parsing Failed',
-        message: 'Some files could not be attached.',
-        detail: failed.join('\n'),
-        buttons: ['OK']
-      })
-    }
-    return attachments
-  })
+  // The page asks where to look first and hands over what was picked (web/attach.ts).
+  ipcMain.handle('dialog:openAttachmentFiles', () => [])
 
-  // The page can't hand over file paths here; files arrive through the picker instead.
-  ipcMain.handle('attachment:parseFiles', () => ({ attachments: [], failed: [] }))
+  /** Reads files Android copied in for the chat, and nothing else of the app's; the copies are then deleted. */
+  ipcMain.handle('attachment:parseFiles', async (_event, paths) => {
+    const imports = join(tmpdir(), 'imports')
+    if (!Array.isArray(paths) || paths.length === 0 || !existsSync(imports)) return { attachments: [], failed: [] }
+    const root = realpathSync(imports)
+    const filePaths = paths.filter((path) => typeof path === 'string' && existsSync(path) && dirname(dirname(realpathSync(path))) === root)
+    try {
+      return await runInBackground('parseAttachments', { filePaths })
+    } finally {
+      for (const path of filePaths) rmSync(dirname(path), { recursive: true, force: true })
+    }
+  })
 
   // ─── Only on mobile ───
 

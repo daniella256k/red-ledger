@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from 'react'
 
-/** How far in from the right edge a swipe may start. Wider than the strip Android's own Back gesture takes. */
+/** How far in from the panel's edge a swipe may start. Wider than the strip Android's own Back gesture takes. */
 const START_ZONE = 110
 /** This close to the edge a swipe always means the panel, even over something that scrolls sideways. */
 const EDGE = 28
@@ -33,10 +33,11 @@ function scrollsSideways(target: Element, root: Element, towardsRight: boolean):
 }
 
 /**
- * A panel on the right that follows the finger: in from the right side of the
- * screen, and back out again. Scrolling, sliders and selected text win over it.
+ * A panel at one side of the screen that follows the finger: in from its
+ * edge, and back out again. Scrolling, sliders and selected text win over it.
  */
-export function useRightPanelSwipe({ root, panel, backdrop, open, enabled, setOpen }: {
+export function usePanelSwipe({ side, root, panel, backdrop, open, enabled, setOpen }: {
+  side: 'left' | 'right'
   root: RefObject<HTMLElement | null>
   panel: RefObject<HTMLElement | null>
   backdrop: RefObject<HTMLElement | null>
@@ -48,10 +49,12 @@ export function useRightPanelSwipe({ root, panel, backdrop, open, enabled, setOp
     const area = root.current
     if (!area || !enabled) return
     let drag: Drag | null = null
+    // Distances below count towards the panel's edge: positive closes it, negative opens it.
+    const outward = side === 'right' ? 1 : -1
 
     const show = (shift: number, width: number) => {
       if (!panel.current || !backdrop.current) return
-      panel.current.style.cssText = `transition: none; visibility: visible; transform: translateX(${shift}px)`
+      panel.current.style.cssText = `transition: none; visibility: visible; transform: translateX(${shift * outward}px)`
       backdrop.current.style.cssText = `transition: none; opacity: ${1 - shift / width}`
     }
     // Without these the panel glides to where its class puts it.
@@ -67,12 +70,14 @@ export function useRightPanelSwipe({ root, panel, backdrop, open, enabled, setOp
       if (event.touches.length !== 1 || !(target instanceof Element) || !panel.current) return
       const { identifier, clientX, clientY } = event.touches[0]
       if (target.closest('input[type="range"]') || document.querySelector('[data-host-dialog], .model-browser, .modal-open, [aria-modal="true"]')) return
-      if (!open && clientX < window.innerWidth - START_ZONE) return
+      const fromEdge = side === 'right' ? window.innerWidth - clientX : clientX
+      if (!open && fromEdge > START_ZONE) return
       if (window.getSelection()?.isCollapsed === false) return
       // Zoomed in, one finger moves around the page.
       if ((window.visualViewport?.scale ?? 1) > 1.01) return
-      const atEdge = !open && clientX > window.innerWidth - EDGE
-      if (!atEdge && scrollsSideways(target, area, open)) return
+      const atEdge = !open && fromEdge < EDGE
+      const towardsRight = open === (side === 'right')
+      if (!atEdge && scrollsSideways(target, area, towardsRight)) return
       drag = {
         id: identifier, x: clientX, y: clientY, width: panel.current.offsetWidth,
         moving: false, lastX: clientX, lastAt: event.timeStamp, speed: 0
@@ -83,7 +88,7 @@ export function useRightPanelSwipe({ root, panel, backdrop, open, enabled, setOp
       if (!drag) return
       const touch = [...event.touches].find((item) => item.identifier === drag?.id)
       if (!touch || event.touches.length !== 1) return letGo()
-      const across = touch.clientX - drag.x
+      const across = (touch.clientX - drag.x) * outward
       if (!drag.moving) {
         const down = Math.abs(touch.clientY - drag.y)
         if (Math.abs(across) < SLOP && down < SLOP) return
@@ -93,7 +98,7 @@ export function useRightPanelSwipe({ root, panel, backdrop, open, enabled, setOp
       }
       event.preventDefault()
       const elapsed = event.timeStamp - drag.lastAt
-      if (elapsed > 0) drag.speed = (touch.clientX - drag.lastX) / elapsed
+      if (elapsed > 0) drag.speed = (touch.clientX - drag.lastX) * outward / elapsed
       drag.lastX = touch.clientX
       drag.lastAt = event.timeStamp
       const shift = (open ? 0 : drag.width) + across
@@ -125,5 +130,5 @@ export function useRightPanelSwipe({ root, panel, backdrop, open, enabled, setOp
       area.removeEventListener('touchend', end)
       area.removeEventListener('touchcancel', end)
     }
-  }, [root, panel, backdrop, open, enabled, setOpen])
+  }, [side, root, panel, backdrop, open, enabled, setOpen])
 }

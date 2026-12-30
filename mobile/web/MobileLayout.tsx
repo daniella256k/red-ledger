@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
-import { FilePlus, Menu, MoreVertical } from 'lucide-react'
+import { FilePlus, Menu, MoreVertical, SquarePen } from 'lucide-react'
 import { Sidebar } from '@/components/Sidebar'
 import { ChatPanel } from '@/components/Chat/ChatPanel'
 import { ContextPanel } from '@/components/Context/ContextPanel'
@@ -9,11 +9,15 @@ import { notify } from '@/lib/notify'
 import { formatError } from '@/lib/errors'
 import { APP_NAME, APP_VERSION } from '@/lib/appInfo'
 import { emitLocal, ipcRenderer } from './electron'
+import { AttachSheet } from './AttachSheet'
+import { closeAttachMenu, useAttachMenu } from './attach'
 import { useBackLayer } from './back'
 import { ChatMenu, useChatHold } from './ChatMenu'
 import { JumpToLatest } from './JumpToLatest'
+import { useShares } from './receive'
+import { ShareNotice } from './ShareNotice'
 import { MenuItem, SheetFrame } from './Sheet'
-import { useRightPanelSwipe } from './swipe'
+import { usePanelSwipe } from './swipe'
 import mobilePackage from '../package.json'
 
 type Sheet = 'menu' | 'log' | { chatId: string } | { help: string } | null
@@ -40,16 +44,25 @@ export function Layout() {
   useBackLayer(drawerOpen, closeDrawer)
   useBackLayer(contextOpen, closeContext)
   useBackLayer(sheet !== null, closeSheet)
+  const attachOpen = useAttachMenu((s) => s.answer !== null)
+  useBackLayer(attachOpen, closeAttachMenu)
+  const sheetOpen = sheet !== null || attachOpen
 
   const root = useRef<HTMLDivElement>(null)
   const contextPanel = useRef<HTMLElement>(null)
   const contextBackdrop = useRef<HTMLDivElement>(null)
-  useRightPanelSwipe({
-    root, panel: contextPanel, backdrop: contextBackdrop,
-    open: contextOpen, enabled: !drawerOpen && sheet === null, setOpen: setContextOpen
+  usePanelSwipe({
+    side: 'right', root, panel: contextPanel, backdrop: contextBackdrop,
+    open: contextOpen, enabled: !drawerOpen && !sheetOpen, setOpen: setContextOpen
   })
 
   const drawer = useRef<HTMLElement>(null)
+  const drawerBackdrop = useRef<HTMLDivElement>(null)
+  usePanelSwipe({
+    side: 'left', root, panel: drawer, backdrop: drawerBackdrop,
+    open: drawerOpen, enabled: !contextOpen && !sheetOpen, setOpen: setDrawerOpen
+  })
+
   const chat = useRef<HTMLElement>(null)
   const openChatMenu = useCallback((chatId: string) => setSheet({ chatId }), [])
   useChatHold(drawer, openChatMenu)
@@ -74,6 +87,15 @@ export function Layout() {
     if (opened || drafted) setDrawerOpen(false)
   }), [])
 
+  // Something shared from another app is in the message box: nothing should cover it.
+  useEffect(() => useShares.subscribe((state, previous) => {
+    if (state.arrived === previous.arrived) return
+    setDrawerOpen(false)
+    setContextOpen(false)
+    setSheet(null)
+    closeAttachMenu()
+  }), [])
+
   const run = (action: () => void) => () => {
     setSheet(null)
     action()
@@ -81,18 +103,22 @@ export function Layout() {
 
   return (
     <div ref={root} className="mobile-app relative h-full w-full overflow-hidden" onClick={showHelp}>
-      <main ref={chat} className="mobile-chat relative h-full" inert={drawerOpen || contextOpen || sheet !== null}>
+      <main ref={chat} className="mobile-chat relative h-full" inert={drawerOpen || contextOpen || sheetOpen}>
         <ChatPanel />
         <JumpToLatest chat={chat} />
+        <ShareNotice chat={chat} />
         <button className="mobile-corner left-1" onClick={() => setDrawerOpen(true)} aria-label="Chats, files and settings">
           <Menu size={20} />
+        </button>
+        <button className="mobile-corner right-11" onClick={() => void useConversationStore.getState().openDraft()} aria-label="New chat">
+          <SquarePen size={19} />
         </button>
         <button className="mobile-corner right-1" onClick={() => setSheet('menu')} aria-label="More">
           <MoreVertical size={20} />
         </button>
       </main>
 
-      <div className={`mobile-backdrop ${drawerOpen ? 'is-open' : ''}`} onClick={closeDrawer} />
+      <div ref={drawerBackdrop} className={`mobile-backdrop ${drawerOpen ? 'is-open' : ''}`} onClick={closeDrawer} />
       <aside ref={drawer} className={`mobile-drawer ${drawerOpen ? 'is-open' : ''}`} inert={!drawerOpen || sheet !== null}>
         <Sidebar
           onOpenChat={closeDrawer}
@@ -111,6 +137,7 @@ export function Layout() {
         <ContextPanel oneAtATime />
       </aside>
 
+      {attachOpen && <AttachSheet />}
       {sheet === 'menu' && (
         <SheetFrame onClose={closeSheet}>
           <MenuItem onClick={run(() => setContextOpen(true))}>Context</MenuItem>

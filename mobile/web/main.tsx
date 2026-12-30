@@ -10,9 +10,12 @@ import type { TurnEvent } from '@/types'
 import 'temml/dist/Temml-Local.css'
 import './mobile.css'
 import './asks'
+import './effortLevel'
+import { openAttachMenu } from './attach'
 import { device } from './device'
 import { HostDialogs } from './HostDialogs'
 import { keepPlace } from './place'
+import { receiveShare } from './receive'
 import { connect, onWire } from './transport'
 
 window.addEventListener('unhandledrejection', (event) => {
@@ -56,11 +59,24 @@ window.redLedger.onTurnEvent((event: TurnEvent) => {
 const place = keepPlace(useConversationStore, localStorage)
 document.addEventListener('visibilitychange', () => { if (document.hidden) place.flush() })
 // Opening a chat also opens its workspace, which needs the settings.
-const stopWaiting = useSettingsStore.subscribe(({ settings }) => {
-  if (!settings) return
-  stopWaiting()
-  place.restore(() => window.redLedger.listConversations()).catch((err) => console.error('Could not go back to the last chat:', err))
+const settled = new Promise<void>((done) => {
+  const stopWaiting = useSettingsStore.subscribe(({ settings }) => {
+    if (!settings) return
+    stopWaiting()
+    done()
+  })
+}).then(async () => {
+  // Something shared to the closed app starts a new chat; otherwise it goes to the chat on screen.
+  const { waiting } = await device.isShareWaiting().catch(() => ({ waiting: false }))
+  await place.restore(() => window.redLedger.listConversations(), { openLast: !waiting })
+    .catch((err) => console.error('Could not go back to the last chat:', err))
+  if (waiting) await receiveShare(true)
 })
+device.addListener('shared', () => void settled.then(() => receiveShare(false))).catch(() => {})
+
+// ─── The + button asks where to look first ──────────────────────────────────
+
+Object.assign(window.redLedger, { openAttachmentFiles: openAttachMenu })
 
 // ─── Start ──────────────────────────────────────────────────────────────────
 

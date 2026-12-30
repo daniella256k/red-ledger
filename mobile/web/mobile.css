@@ -36,26 +36,51 @@
   justify-content: center;
 }
 
-/* Replies use the whole width, without a box. The user's own messages stay a little narrower, to tell them apart. */
-.mobile-app .message-bubble.assistant,
+/* Replies use the whole width. The user's own messages stay a little narrower, to tell them apart. */
 .mobile-app .assistant-message-shell,
 .mobile-app .assistant-reply-column {
+  display: flex;
+  width: 100%;
   max-width: 100%;
 }
 
 .mobile-app .message-bubble.assistant {
-  border: 0;
-  border-radius: 0;
-  background: none;
-  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 0.75rem 0.875rem;
 }
 
 .mobile-app .message-bubble.user {
   max-width: 92%;
 }
 
+/* A single photo, without pushing the chat off the screen. */
+.mobile-app .message-bubble.user > div:not(.is-several) > .message-photo {
+  max-width: min(100%, 240px);
+}
+
+/* Rewriting a message takes the screen: the box for a new one would leave little of it over the keyboard. */
+.mobile-app .message-bubble.user.is-editing {
+  max-width: 100%;
+}
+
+.mobile-app .is-editing textarea {
+  min-height: 112px;
+}
+
+.mobile-app .message-edit-button {
+  min-width: 104px;
+  height: 44px;
+  font-size: 15px;
+}
+
+.mobile-chat:has(.is-editing) .chat-input:not(.is-busy),
+.mobile-chat:has(.is-editing) .mobile-jump {
+  display: none;
+}
+
 .mobile-chat .overflow-y-auto.px-4 {
-  padding-inline: 0.75rem;
+  padding-inline: 0.5rem;
 }
 
 /* Android zooms nothing in, but smaller text than this is hard to type into. */
@@ -68,7 +93,7 @@
 /* Room for the corner buttons beside the chat's title. */
 .mobile-chat > div > .relative.border-b {
   min-height: 48px;
-  padding-inline: 3rem;
+  padding-inline: 3rem 5.75rem;
 }
 
 .mobile-corner {
@@ -213,6 +238,39 @@
   transform: translateX(-50%);
 }
 
+/* Over the message box, like a pop-up message, for as long as the share waits in it. */
+.mobile-share-notice {
+  position: absolute;
+  right: 0.5rem;
+  left: 0.5rem;
+  z-index: 20;
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 12px;
+  background: rgb(var(--color-soft-charcoal));
+  color: rgb(var(--color-paper));
+  font-size: 14px;
+}
+
+.mobile-share-notice > span {
+  padding-left: 0.875rem;
+}
+
+.mobile-share-notice > button {
+  flex: none;
+  align-self: stretch;
+  padding-inline: 0.875rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.mobile-chat:has(.mobile-share-notice) .mobile-jump {
+  display: none;
+}
+
 .mobile-sheet {
   position: absolute;
   inset: auto 0 0;
@@ -232,7 +290,7 @@
 /* Pop-up messages clear the message box. */
 .mobile-app ~ .fixed.bottom-4 {
   right: 0.75rem;
-  bottom: 6.5rem;
+  bottom: 8rem;
   left: 0.75rem;
   max-width: none;
 }
@@ -244,18 +302,78 @@
   }
 }
 
-/* The model, effort and context meter share one line: the model gives way first. Compact is in the menu. */
-.mobile-chat .border-t > .mt-2.flex > :first-child {
-  flex: 1 1 0;
-  min-width: 0;
+/* The message box. Its one row of controls holds five things: the model's name gives way first. Compact is in the menu. */
+.mobile-app .chat-input {
+  padding: 0.375rem 0.5rem 0.5rem;
 }
 
-.mobile-chat .border-t > .mt-2.flex > .ml-auto > button {
+.mobile-app .composer-controls {
+  gap: 0.5rem;
+}
+
+/* The model and effort. */
+.mobile-app .composer-controls > .min-w-0 {
+  flex: 1 1 0;
+}
+
+.mobile-app .composer-compact,
+.mobile-app .composer-divider {
   display: none;
 }
 
-.mobile-chat .border-t > .mt-2.flex [role="img"] > div {
-  width: 2.5rem;
+.mobile-app .effort-compact {
+  position: relative;
+}
+
+/* As thin as on the desktop, with room above and below that also counts. */
+.mobile-app .effort-compact > input {
+  width: 72px;
+  height: 40px;
+  border-radius: 0;
+  mask:
+    radial-gradient(circle 8px at 8px 50%, #000 97%, transparent) no-repeat,
+    radial-gradient(circle 8px at calc(100% - 8px) 50%, #000 97%, transparent) no-repeat,
+    linear-gradient(#000 0 0) center / calc(100% - 16px) 16px no-repeat;
+}
+
+/* Over the slider while it moves (see effortLevel.ts). */
+.mobile-app .effort-level {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  width: auto;
+  padding: 0.25rem 0.625rem;
+  border-radius: 7px;
+  background: rgb(var(--color-soft-charcoal));
+  color: rgb(var(--color-paper));
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 120ms ease;
+}
+
+.mobile-app .effort-compact[data-sliding] > .effort-level {
+  opacity: 1;
+}
+
+.mobile-app .composer-file {
+  min-height: 36px;
+}
+
+.mobile-app .composer-file-remove {
+  min-width: 36px;
+  justify-content: center;
+  padding: 0;
+}
+
+/* The remove button on a photo is small; the area around it counts too. */
+.mobile-app .composer-photo-remove::after {
+  position: absolute;
+  inset: -8px -6px -14px -14px;
+  content: "";
 }
 
 /* Long unbroken text (addresses, JSON) wraps instead of making the chat scroll sideways. Code blocks and tables still scroll by themselves. */

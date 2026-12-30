@@ -106,6 +106,8 @@ Red Ledger for Android is the same app with a layout made for phones: the same p
 2. Open it, and allow your browser or file app to install apps when Android asks.
 3. Add a provider in **Settings**, as on the desktop.
 
+To send something from another app, share it to Red Ledger: photos, documents, audio, links and text wait in the message box until you press Send.
+
 What's different on a phone:
 
 - **Chats stay on the phone.** They don't sync with the desktop app. Export and import move single chats.

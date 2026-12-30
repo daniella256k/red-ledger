@@ -72,14 +72,17 @@ export function keepPlace(store: Store, storage: Pick<Storage, 'getItem' | 'setI
     /** Writes what is waiting to be written: Android may end a hidden page without a word. */
     flush: () => { if (timer !== undefined) write() },
 
-    /** Goes back to the last chat, unless the user has already opened something. */
-    restore: async (listChats: () => Promise<{ id: string }[]>) => {
+    /**
+     * Goes back to the last chat, unless the user has already opened something
+     * or openLast says not to. Unsent text comes back either way.
+     */
+    restore: async (listChats: () => Promise<{ id: string }[]>, { openLast = true } = {}) => {
       if (restored) return
       try {
         const chats = new Set((await listChats()).map((chat) => chat.id))
         for (const id of unsent.keys()) if (!chats.has(id)) unsent.delete(id)
         const untouched = () => store.getState().activeConversationId === null && store.getState().draft === null
-        if (saved.chat !== null && chats.has(saved.chat) && untouched()) await store.getState().setActiveConversation(saved.chat)
+        if (openLast && saved.chat !== null && chats.has(saved.chat) && untouched()) await store.getState().setActiveConversation(saved.chat)
         if (saved.newChat && store.getState().draft === null) {
           store.setState({ draft: { ...saved.newChat, attachments: [] } })
         }

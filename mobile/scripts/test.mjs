@@ -7,7 +7,7 @@ const vitest = await startVitest('test', process.argv.slice(2), { run: true, wat
   configFile: false,
   root: ROOT,
   cacheDir: `${ROOT}/node_modules/.vite`,
-  resolve: { alias: { '@red-ledger': RED_LEDGER, vitest: fromRedLedger.resolve('vitest').replace(/index\.cjs$/, 'dist/index.js') } },
+  resolve: { alias: { '@': `${RED_LEDGER}/src`, '@red-ledger': RED_LEDGER, vitest: fromRedLedger.resolve('vitest').replace(/index\.cjs$/, 'dist/index.js') } },
   server: { fs: { allow: [ROOT, RED_LEDGER] } },
   test: { include: ['test/**/*.test.ts'], environment: 'node', testTimeout: 60_000, hookTimeout: 60_000 }
 })

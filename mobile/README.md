@@ -11,7 +11,9 @@ the folder above when this is built, so desktop fixes carry over.
   small patches made while building; a build fails if one no longer applies.
 - **Android:** `android/app/src/main/java/com/redledger/app/`
   - `MainActivity` sets up Node and serves stored images
-  - `HostPlugin` picks, saves and shares files and opens links
+  - `HostPlugin` picks, saves and shares files, takes photos and opens links
+  - `Shared` reads what other apps share to the chat
+  - `Photos` converts photos that models can't take, or that are too large
   - `HiddenPages` draws diagrams, video frames and PDFs
   - `ReplyService` keeps a reply going in the background
   - `PageView` keeps the page awake while a reply is running

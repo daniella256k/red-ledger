@@ -7,7 +7,7 @@ export const EFFORT_HELP = 'How hard reasoning models think before answering. Of
 interface EffortSliderProps {
   value: ReasoningEffort
   onChange: (effort: ReasoningEffort) => void
-  /** The small version under the message box: narrower, label beside it. */
+  /** The small version in the message box: narrower, label beside it. */
   compact?: boolean
   id?: string
 }
@@ -35,10 +35,10 @@ export function EffortSlider({ value, onChange, compact = false, id }: EffortSli
 
   if (compact) {
     return (
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="effort-compact flex items-center gap-1.5 shrink-0">
         <span>Effort</span>
         {slider}
-        <span className="w-12 tabular-nums text-soft-charcoal/60">{label}</span>
+        <span className="effort-level w-12 tabular-nums text-soft-charcoal/60">{label}</span>
       </div>
     )
   }
