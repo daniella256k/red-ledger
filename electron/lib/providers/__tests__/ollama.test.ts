@@ -282,12 +282,12 @@ describe('OllamaProvider model info', () => {
 
     show({ capabilities: ['completion', 'tools', 'thinking'], parameters: 'temperature 0.7\nnum_ctx 8192' })
     ps([])
-    expect(await provider.getModelInfo('qwen3')).toEqual({ contextLength: 8192, capabilities: { tools: true, vision: false } })
+    expect(await provider.getModelInfo('qwen3')).toEqual({ contextLength: 8192, capabilities: { tools: true, vision: false, audio: false } })
 
     vi.restoreAllMocks()
     show({ capabilities: ['completion', 'vision'] })
     ps([{ name: 'gemma3', context_length: 4096 }])
-    expect(await provider.getModelInfo('gemma3')).toEqual({ contextLength: 4096, capabilities: { tools: false, vision: true } })
+    expect(await provider.getModelInfo('gemma3')).toEqual({ contextLength: 4096, capabilities: { tools: false, vision: true, audio: false } })
 
     // An older server that lists no capabilities, with the model not loaded.
     vi.restoreAllMocks()

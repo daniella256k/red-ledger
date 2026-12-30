@@ -1,10 +1,10 @@
 import { useMemo, useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight, ChevronUp, FoldVertical, Paperclip } from 'lucide-react'
-import type { Attachment, ImageAttachment, Message, ToolCall } from '@/types'
+import type { MediaAttachment, Message, ToolCall } from '@/types'
 import { ToolCallBurst } from './ToolCallBurst'
 import { SvgFigure } from './SvgFigure'
 import { ImageFigure } from './ImageFigure'
-import { imageSrc } from '@/lib/attachments'
+import { isMediaAttachment, mediaSrc } from '@/lib/attachments'
 import { svgDrawingOf, type SvgDrawing } from '@/lib/svgDrawing'
 import { generatedImageOf, type GeneratedImage } from '@/lib/toolImages'
 import { generatedVideoOf, type GeneratedVideo } from '@/lib/toolVideos'
@@ -67,19 +67,26 @@ const ASSISTANT_COLLAPSE_MIN_CHARS = 500
 const ASSISTANT_COLLAPSE_PREVIEW_CHARS = 180
 const ASSISTANT_COLLAPSE_PREVIEW_MAX_BLOCKS = 3
 
-function isImageAttachment(attachment: Attachment): attachment is ImageAttachment {
-  return attachment.kind === 'image'
-}
-
-/** An attached image, or a note in its place once it was removed to free space. */
-function AttachmentImage({ image }: { image: ImageAttachment }) {
-  const src = imageSrc(image)
-  if (!src) return <p className="m-0 text-xs text-soft-charcoal/50">Image removed to free space.</p>
+/** An attached image or recording, or a note in its place once it was removed to free space. */
+function AttachmentMedia({ media }: { media: MediaAttachment }) {
+  const [failed, setFailed] = useState(false)
+  const src = mediaSrc(media)
+  const isAudio = media.kind === 'audio'
+  if (!src || (isAudio && failed)) {
+    return (
+      <p className="m-0 text-xs text-soft-charcoal/50">
+        {src ? "This recording can't be played here." : `${isAudio ? 'Audio' : 'Image'} removed to free space.`}
+      </p>
+    )
+  }
+  if (isAudio) {
+    return <audio src={src} controls preload="metadata" aria-label={media.name} onError={() => setFailed(true)} className="block h-10 w-72 max-w-full" />
+  }
 
   return (
     <img
       src={src}
-      alt={image.name}
+      alt={media.name}
       className="block max-w-full max-h-[260px] rounded-sm border border-weathered object-contain bg-base-100"
       loading="lazy"
     />
@@ -476,9 +483,9 @@ export function MessageBubble({
                     <span>{a.name}</span>
                     <span className="text-[10px] opacity-50 group-open/attach:rotate-90 transition-transform">&#9654;</span>
                   </summary>
-                  {isImageAttachment(a) ? (
+                  {isMediaAttachment(a) ? (
                     <div className="mt-1 p-2 bg-base-200/60 rounded-sm max-w-[320px]">
-                      <AttachmentImage image={a} />
+                      <AttachmentMedia media={a} />
                     </div>
                   ) : (
                     <pre className="whitespace-pre-wrap font-mono text-xs mt-1 p-2 bg-base-200/60 rounded-sm max-h-[200px] overflow-y-auto m-0">{a.content}</pre>

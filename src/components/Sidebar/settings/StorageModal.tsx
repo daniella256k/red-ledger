@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { MessageSquare, Pin, Trash2, X } from 'lucide-react'
+import { AudioLines, MessageSquare, Pin, Trash2, X } from 'lucide-react'
 import type { ChatStorageInfo, StorageOverview, StoredImageInfo } from '@/types'
 import { useConversationStore } from '@/store'
 import { ATTACHMENT_URL_SCHEME } from '@/lib/attachments'
@@ -135,13 +135,13 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
   const handleRemoveImage = async (image: StoredImageInfo) => {
     const chatCount = image.chats.length
     const confirmed = await confirmAction(
-      'Remove Image',
+      'Remove File',
       `Remove "${image.name}" (${formatBytes(image.bytes)})?`,
       `It is removed from ${chatCount === 1 ? 'its chat' : `all ${chatCount} chats that use it`}. `
         + 'The messages and their text stay. This action cannot be undone.'
     )
     if (!confirmed) return
-    await run('Removing image...', async () => {
+    await run('Removing file...', async () => {
       const result = await window.redLedger.removeStoredImage(image.blobId)
       const { activeConversationId, loadMessages } = useConversationStore.getState()
       if (activeConversationId && result.conversationIds.includes(activeConversationId)) {
@@ -167,7 +167,7 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
   const isBusy = busyLabel !== null
   const tabs: Array<{ value: StorageTab; label: string }> = [
     { value: 'chats', label: `Chats (${chats.length})` },
-    { value: 'images', label: `Images (${images.length})` }
+    { value: 'images', label: `Media (${images.length})` }
   ]
 
   return createPortal(
@@ -205,8 +205,8 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
 
         <div className="px-4 py-3 space-y-2 border-b border-weathered">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <Stat label="Database" value={overview ? formatBytes(overview.databaseBytes) : '-'} hint="Chats, messages and images on disk" />
-            <Stat label="Images" value={overview ? formatBytes(overview.imageBytes) : '-'} hint="Stored images, counted once each" />
+            <Stat label="Database" value={overview ? formatBytes(overview.databaseBytes) : '-'} hint="Chats, messages and media on disk" />
+            <Stat label="Media" value={overview ? formatBytes(overview.imageBytes) : '-'} hint="Stored images, clips and audio, counted once each" />
             <Stat label="Free in file" value={overview ? formatBytes(overview.reclaimableBytes) : '-'} hint="Space from deleted data that Compact gives back" />
             <Stat label="Caches" value={overview ? formatBytes(overview.cacheBytes) : '-'} hint="Browser caches; rebuilt as needed" />
           </div>
@@ -218,7 +218,7 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
               Clear caches
             </button>
             <span className="text-[11px] text-soft-charcoal/45">
-              Deleted chats and images stay in the file as free space until you compact it.
+              Deleted chats and media stay in the file as free space until you compact it.
             </span>
           </div>
         </div>
@@ -257,7 +257,7 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
                 value={minInactiveDays}
                 onChange={(e) => setMinInactiveDays(Number(e.target.value))}
                 className="select select-xs"
-                aria-label="Filter images by chat age"
+                aria-label="Filter media by chat age"
               >
                 {IMAGE_AGE_FILTERS.map((filter) => (
                   <option key={filter.days} value={filter.days}>{filter.label}</option>
@@ -279,7 +279,7 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
                     </div>
                     <div className="text-[11px] text-soft-charcoal/50 tabular-nums">
                       {chat.messageCount} messages | text {formatBytes(chat.textBytes)}
-                      {chat.imageCount > 0 && ` | ${chat.imageCount} image${chat.imageCount === 1 ? '' : 's'} ${formatBytes(chat.imageBytes)}`}
+                      {chat.imageCount > 0 && ` | ${chat.imageCount} media file${chat.imageCount === 1 ? '' : 's'} ${formatBytes(chat.imageBytes)}`}
                       {` | ${formatTimestamp(chat.updatedAt)}`}
                     </div>
                   </div>
@@ -310,7 +310,7 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
           {tab === 'images' && (
             visibleImages.length === 0 ? (
               <p className="px-4 py-6 text-center text-xs text-soft-charcoal/50">
-                {images.length === 0 ? 'No stored images.' : 'No images in chats that old.'}
+                {images.length === 0 ? 'No stored images, clips or audio.' : 'Nothing in chats that old.'}
               </p>
             ) : (
               <ul className="divide-y divide-weathered/60">
@@ -323,6 +323,10 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
                         muted
                         className="h-10 w-10 shrink-0 rounded-sm border border-weathered object-cover bg-base-100"
                       />
+                    ) : image.mimeType.startsWith('audio/') ? (
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm border border-weathered bg-base-100 text-soft-charcoal/40">
+                        <AudioLines size={16} />
+                      </span>
                     ) : (
                       <img
                         src={`${ATTACHMENT_URL_SCHEME}://${image.blobId}`}
@@ -348,7 +352,7 @@ export function StorageModal({ onClose }: { onClose: () => void }) {
                       onClick={() => void handleRemoveImage(image)}
                       disabled={isBusy}
                       className={`${ROW_BUTTON_CLASS} hover:bg-error/10 hover:text-error`}
-                      title="Remove image"
+                      title="Remove file"
                     >
                       <Trash2 size={13} />
                     </button>

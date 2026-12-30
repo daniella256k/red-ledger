@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto'
 import type Database from 'better-sqlite3'
 import { FileHistoryStore } from './FileHistoryService'
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, isProviderName } from '../../src/lib/providers'
-import { BLOB_ID_PATTERN, isImageMimeType } from '../../src/lib/attachments'
+import { BLOB_ID_PATTERN, isAudioMimeType, isImageMimeType, isMediaAttachment, mediaAttachment } from '../../src/lib/attachments'
 import { isVideoMimeType } from '../../src/lib/toolVideos'
 import { parseSavedReasoning } from '../lib/savedReasoning'
 import { addOverheadCost, parseOverheadCost, parseReplyCost } from '../../src/lib/cost'
@@ -13,7 +13,7 @@ import type {
   Conversation,
   ConversationRequestInfo,
   CreateMessageInput,
-  ImageAttachment,
+  MediaAttachment,
   Message,
   ImageAttachmentMimeType,
   RemoveImageResult,
@@ -41,21 +41,17 @@ function parseAttachment(value: unknown): Attachment | null {
   const record = value as Record<string, unknown>
   if (typeof record.name !== 'string') return null
 
-  if (record.kind === 'image') {
-    if (!isImageMimeType(record.mimeType)) return null
-    const image: ImageAttachment = {
-      kind: 'image',
-      name: record.name,
-      mimeType: record.mimeType,
-      ...(typeof record.size === 'number' ? { size: record.size } : {})
-    }
-    if (record.removed === true) return { ...image, removed: true }
+  if (record.kind === 'image' || record.kind === 'audio') {
+    const base = mediaAttachment(record.kind, record.name, record.mimeType)
+    if (!base) return null
+    const media: MediaAttachment = { ...base, ...(typeof record.size === 'number' ? { size: record.size } : {}) }
+    if (record.removed === true) return { ...media, removed: true }
     if (typeof record.blobId === 'string' && BLOB_ID_PATTERN.test(record.blobId)) {
-      return { ...image, blobId: record.blobId }
+      return { ...media, blobId: record.blobId }
     }
     // Left inline only if the move to the attachment store couldn't read it.
     if (typeof record.dataUrl === 'string' && record.dataUrl.length > 0) {
-      return { ...image, dataUrl: record.dataUrl }
+      return { ...media, dataUrl: record.dataUrl }
     }
     return null
   }
@@ -1177,32 +1173,33 @@ export class ConversationService {
   // ─── Attachment Store ─────────────────────────────────────────────────────
 
   /**
-   * Attachments as saved: images go to the attachment store and are kept as a
-   * reference. Images that are already stored (a resent message) are reused.
+   * Attachments as saved: images and audio go to the attachment store and are
+   * kept as a reference. Ones that are already stored (a resent message) are reused.
    */
   private prepareAttachments(attachments: Attachment[] | undefined): PreparedAttachments {
     if (!attachments || attachments.length === 0) return { json: null, blobIds: [] }
 
     const blobIds: string[] = []
     const stored = attachments.map((attachment): Attachment => {
-      if (attachment.kind !== 'image') return attachment
+      if (!isMediaAttachment(attachment)) return attachment
 
-      const image: ImageAttachment = { kind: 'image', name: attachment.name, mimeType: attachment.mimeType }
+      const media = mediaAttachment(attachment.kind, attachment.name, attachment.mimeType)
+      if (!media) throw new Error(`"${attachment.name}" is not a supported image or audio type`)
       if (attachment.removed) {
-        return { ...image, removed: true, ...(attachment.size !== undefined ? { size: attachment.size } : {}) }
+        return { ...media, removed: true, ...(attachment.size !== undefined ? { size: attachment.size } : {}) }
       }
       if (attachment.dataUrl) {
         const data = decodeDataUrl(attachment.dataUrl)
-        if (!data) throw new Error(`Image "${attachment.name}" could not be read`)
+        if (!data) throw new Error(`"${attachment.name}" could not be read`)
         const blobId = this.putBlob(data, attachment.mimeType)
         blobIds.push(blobId)
-        return { ...image, blobId, size: data.length }
+        return { ...media, blobId, size: data.length }
       }
 
       const size = attachment.blobId ? this.getBlobSize(attachment.blobId) : null
-      if (!attachment.blobId || size === null) throw new Error(`Image "${attachment.name}" is no longer stored`)
+      if (!attachment.blobId || size === null) throw new Error(`"${attachment.name}" is no longer stored`)
       blobIds.push(attachment.blobId)
-      return { ...image, blobId: attachment.blobId, size }
+      return { ...media, blobId: attachment.blobId, size }
     })
 
     return { json: JSON.stringify(stored), blobIds }
@@ -1291,7 +1288,7 @@ export class ConversationService {
   /**
    * Everything an export file needs: every message on every branch, oldest
    * first (a parent always comes before its replies), with each stored image
-   * inlined as a data URL, and the message the chat is showing.
+   * or recording inlined as a data URL, and the message the chat is showing.
    */
   exportMessages(conversationId: string): { messages: Message[]; activeMessageId: string | null } {
     const rows = this.stmt(
@@ -1300,18 +1297,19 @@ export class ConversationService {
     ).all(conversationId) as Record<string, unknown>[]
 
     const messages = rows.map((row) => this.toMessage(row)).map((message) => {
-      if (!message.attachments?.some((attachment) => attachment.kind === 'image' && attachment.blobId)) {
+      if (!message.attachments?.some((attachment) => isMediaAttachment(attachment) && attachment.blobId)) {
         return message
       }
       return {
         ...message,
         attachments: message.attachments.map((attachment): Attachment => {
-          if (attachment.kind !== 'image' || !attachment.blobId) return attachment
+          if (!isMediaAttachment(attachment) || !attachment.blobId) return attachment
           const blob = this.getAttachmentBlob(attachment.blobId)
-          const image: ImageAttachment = { kind: 'image', name: attachment.name, mimeType: attachment.mimeType }
+          const media = mediaAttachment(attachment.kind, attachment.name, attachment.mimeType)
+          if (!media) return attachment
           return blob
-            ? { ...image, dataUrl: `data:${blob.mimeType};base64,${blob.data.toString('base64')}` }
-            : { ...image, removed: true }
+            ? { ...media, dataUrl: `data:${blob.mimeType};base64,${blob.data.toString('base64')}` }
+            : { ...media, removed: true }
         })
       }
     })
@@ -1428,7 +1426,7 @@ export class ConversationService {
         image = {
           blobId: row.blob_id,
           name: typeof record.name === 'string' ? record.name : isVideoMimeType(row.mime_type) ? 'video' : 'image',
-          mimeType: isImageMimeType(record.mimeType)
+          mimeType: isImageMimeType(record.mimeType) || isAudioMimeType(record.mimeType)
             ? record.mimeType
             : isVideoMimeType(row.mime_type) ? row.mime_type : row.mime_type as ImageAttachmentMimeType,
           bytes: row.size,
@@ -1449,8 +1447,8 @@ export class ConversationService {
   }
 
   /**
-   * Removes an image from every message that uses it and deletes its bytes.
-   * The messages keep the image's name, marked as removed, and their text.
+   * Removes an image or recording from every message that uses it and deletes
+   * its bytes. The messages keep its name, marked as removed, and their text.
    */
   removeStoredImage(blobId: string): RemoveImageResult {
     if (!BLOB_ID_PATTERN.test(blobId)) throw new Error('Invalid image id')
@@ -1470,8 +1468,8 @@ export class ConversationService {
       const setAttachments = this.stmt('setMessageAttachments', 'UPDATE messages SET attachments = ? WHERE id = ?')
       for (const row of rows) {
         const next = parseAttachmentList(row.attachments).map((item) =>
-          isRecord(item) && item.kind === 'image' && item.blobId === blobId
-            ? { kind: 'image', name: item.name, mimeType: item.mimeType, size, removed: true }
+          isRecord(item) && (item.kind === 'image' || item.kind === 'audio') && item.blobId === blobId
+            ? { kind: item.kind, name: item.name, mimeType: item.mimeType, size, removed: true }
             : item
         )
         setAttachments.run(JSON.stringify(next), row.id)

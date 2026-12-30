@@ -65,9 +65,21 @@ export interface LLMImageUrlContentPart {
   }
 }
 
+export interface LLMInputAudioContentPart {
+  type: 'input_audio'
+  input_audio: {
+    /** The file as plain base64, not a data: URL. */
+    data: string
+    /** Its format by name, like "mp3". */
+    format: string
+  }
+}
+
+export type LLMContentPart = LLMTextContentPart | LLMImageUrlContentPart | LLMInputAudioContentPart
+
 export type LLMMessageContent =
   | string
-  | Array<LLMTextContentPart | LLMImageUrlContentPart>
+  | LLMContentPart[]
 
 export interface ProviderSendOptions {
   messages: LLMMessage[]
@@ -99,6 +111,7 @@ export interface ProviderSendOptions {
 export interface ModelCapabilities {
   tools?: boolean
   vision?: boolean
+  audio?: boolean
 }
 
 /** A model's context window (null when unknown) and capabilities, from one lookup. */

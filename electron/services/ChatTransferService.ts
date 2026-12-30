@@ -7,7 +7,7 @@ import type {
 } from '../../src/types'
 import type { ConversationService } from './ConversationService'
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, isProviderName } from '../../src/lib/providers'
-import { BLOB_ID_PATTERN, isImageMimeType } from '../../src/lib/attachments'
+import { BLOB_ID_PATTERN, isMediaAttachment, mediaAttachment } from '../../src/lib/attachments'
 import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
 import { parseReplyCost } from '../../src/lib/cost'
 import { sniffImageMimeType, toolResultImages } from '../../src/lib/toolImages'
@@ -214,8 +214,8 @@ function serializeMarkdown(conversation: Conversation, messages: Message[]): str
       lines.push('### Attachments')
       lines.push('')
       for (const attachment of message.attachments) {
-        if (attachment.kind === 'image') {
-          lines.push(`- **Image:** ${attachment.name} (${attachment.mimeType})${attachment.removed ? ' — removed to free space' : ''}`)
+        if (isMediaAttachment(attachment)) {
+          lines.push(`- **${attachment.kind === 'audio' ? 'Audio' : 'Image'}:** ${attachment.name} (${attachment.mimeType})${attachment.removed ? ' — removed to free space' : ''}`)
         } else {
           const content = attachment.content ?? ''
           lines.push(`- **File:** ${attachment.name}`)
@@ -313,10 +313,10 @@ function serializeXml(
     if (message.attachments && message.attachments.length > 0) {
       lines.push('      <attachments>')
       for (const attachment of message.attachments) {
-        if (attachment.kind === 'image') {
-          // A removed image has no bytes left to export.
+        if (isMediaAttachment(attachment)) {
+          // A removed one has no bytes left to export.
           if (!attachment.dataUrl) continue
-          lines.push(`        <attachment kind="image" name="${escapeAttr(attachment.name)}" mimeType="${escapeAttr(attachment.mimeType)}">`)
+          lines.push(`        <attachment kind="${attachment.kind}" name="${escapeAttr(attachment.name)}" mimeType="${escapeAttr(attachment.mimeType)}">`)
           lines.push(`          <dataUrl>${cdata(attachment.dataUrl)}</dataUrl>`)
           lines.push('        </attachment>')
         } else {
@@ -472,19 +472,10 @@ function parseAttachmentNode(node: XmlNode): Attachment | null {
   const name = node.attrs.name?.trim()
   if (!name) return null
 
-  const kind = node.attrs.kind === 'image' ? 'image' : 'text'
-
-  if (kind === 'image') {
-    const mimeRaw = node.attrs.mimeType
-    if (!isImageMimeType(mimeRaw)) return null
+  if (node.attrs.kind === 'image' || node.attrs.kind === 'audio') {
+    const media = mediaAttachment(node.attrs.kind, name, node.attrs.mimeType)
     const dataUrl = textOf(findChild(node, 'dataUrl'))
-    if (!dataUrl) return null
-    return {
-      kind: 'image',
-      name,
-      mimeType: mimeRaw,
-      dataUrl
-    }
+    return media && dataUrl ? { ...media, dataUrl } : null
   }
 
   const content = textOf(findChild(node, 'content')) ?? ''

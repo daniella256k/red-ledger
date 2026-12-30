@@ -654,7 +654,25 @@ export interface ImageAttachment {
   removed?: boolean
 }
 
-export type Attachment = TextAttachment | ImageAttachment
+export type AudioAttachmentMimeType =
+  | 'audio/mpeg'
+  | 'audio/wav'
+  | 'audio/mp4'
+  | 'audio/aac'
+  | 'audio/ogg'
+  | 'audio/flac'
+  | 'audio/aiff'
+
+/** A recording, stored and sent the way an image is. */
+export interface AudioAttachment extends Omit<ImageAttachment, 'kind' | 'mimeType'> {
+  kind: 'audio'
+  mimeType: AudioAttachmentMimeType
+}
+
+/** Attachments kept as bytes in the attachment store. */
+export type MediaAttachment = ImageAttachment | AudioAttachment
+
+export type Attachment = TextAttachment | MediaAttachment
 
 export interface AttachmentParseResult {
   attachments: Attachment[]
@@ -668,7 +686,7 @@ export interface StorageOverview {
   databaseBytes: number
   /** Free space inside the database file that Compact gives back to the disk. */
   reclaimableBytes: number
-  /** Stored image attachments, each counted once. */
+  /** Stored images, clips and recordings, each counted once. */
   imageBytes: number
   /** Chromium's caches in the app profile: safe to clear, rebuilt as needed. */
   cacheBytes: number
@@ -691,8 +709,8 @@ export interface ChatStorageInfo {
 export interface StoredImageInfo {
   blobId: string
   name: string
-  /** An image type, or a video type for a generated clip. */
-  mimeType: ImageAttachmentMimeType | 'video/mp4' | 'video/webm' | 'video/quicktime'
+  /** An image or audio type, or a video type for a generated clip. */
+  mimeType: ImageAttachmentMimeType | AudioAttachmentMimeType | 'video/mp4' | 'video/webm' | 'video/quicktime'
   bytes: number
   /** When the image was first sent. */
   firstSentAt: number

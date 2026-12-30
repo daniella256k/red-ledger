@@ -5,7 +5,7 @@ import { dirname, join } from 'path'
 import { readFileSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { release as osRelease } from 'os'
-import { COMMON_TEXT_EXTENSIONS, IMAGE_MIME_BY_EXTENSION } from './services/AttachmentService'
+import { AUDIO_MIME_BY_EXTENSION, COMMON_TEXT_EXTENSIONS, IMAGE_MIME_BY_EXTENSION } from './services/AttachmentService'
 import {
   channelFromWorker,
   runInBackground,
@@ -672,11 +672,11 @@ function registerIpcHandlers(): void {
       title: 'Attach Files',
       filters: [
         {
-          name: 'Text, Code, Documents, Spreadsheets, Images',
+          name: 'Text, Code, Documents, Spreadsheets, Images, Audio',
           extensions: [
             ...COMMON_TEXT_EXTENSIONS,
             ...EXTRACTED_DOCUMENT_EXTENSIONS,
-            ...Object.keys(IMAGE_MIME_BY_EXTENSION).map((extension) => extension.slice(1))
+            ...Object.keys({ ...IMAGE_MIME_BY_EXTENSION, ...AUDIO_MIME_BY_EXTENSION }).map((extension) => extension.slice(1))
           ]
         },
         { name: 'All Files', extensions: ['*'] }

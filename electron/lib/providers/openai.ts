@@ -809,7 +809,7 @@ export class OpenAIProvider extends BaseLLMProvider {
    * One listing read for both. OpenRouter lists each model's request fields
    * (`supported_parameters`), which say whether it takes tools, and its
    * input kinds (`architecture.input_modalities`), which say whether it
-   * takes images.
+   * takes images and audio.
    */
   override async getModelInfo(model: string): Promise<ModelInfo> {
     try {
@@ -823,7 +823,7 @@ export class OpenAIProvider extends BaseLLMProvider {
         contextLength: readContextLength(entry),
         capabilities: {
           ...(Array.isArray(supported) ? { tools: supported.includes('tools') } : {}),
-          ...(Array.isArray(inputs) ? { vision: inputs.includes('image') } : {})
+          ...(Array.isArray(inputs) ? { vision: inputs.includes('image'), audio: inputs.includes('audio') } : {})
         }
       }
     } catch {

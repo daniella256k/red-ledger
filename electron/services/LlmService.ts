@@ -2,8 +2,7 @@ import type {
   LLMMessage,
   AbortHandle,
   LLMMessageContent,
-  LLMImageUrlContentPart,
-  LLMTextContentPart,
+  LLMContentPart,
   ModelInfo,
   ProviderChunk,
   ReasoningEcho,
@@ -21,6 +20,7 @@ import {
   toolResultImages,
   type ToolResultImage
 } from '../../src/lib/toolImages'
+import { AUDIO_FORMAT_BY_MIME_TYPE, isMediaAttachment } from '../../src/lib/attachments'
 import { GENERATE_VIDEO_TOOL, videoGenerationProblem, videoToolParameters } from '../../src/lib/toolVideos'
 import { sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
 import { splitThinkingBlocks } from '../../src/lib/thinking'
@@ -36,7 +36,7 @@ import type {
   ProviderName,
   Settings,
   Attachment,
-  ImageAttachment,
+  MediaAttachment,
   TitleGenerationRequest,
   VisionMode,
   ContextUsage,
@@ -428,7 +428,7 @@ export function buildToolImagesMessage(
   toolCalls: ToolCall[],
   imageUrl: (image: ToolResultImage) => string | null
 ): LLMMessage | null {
-  const parts: Array<LLMTextContentPart | LLMImageUrlContentPart> = []
+  const parts: LLMContentPart[] = []
   for (const tc of toolCalls) {
     for (const { image, label } of toolResultImages(tc)) {
       const url = imageUrl(image)
@@ -732,6 +732,13 @@ export function addToolCost(total: ReplyCost, toolName: string, result: unknown)
 const ESTIMATED_CHARS_PER_TOKEN = 4
 /** Rough flat cost per image part; real costs vary by provider and image size. */
 const ESTIMATED_TOKENS_PER_IMAGE = 1000
+/**
+ * Bytes of audio per token, from Gemini's 32 tokens a second: a 128 kbps file,
+ * or for uncompressed formats 16-bit sound between voice and CD quality.
+ */
+const ESTIMATED_AUDIO_BYTES_PER_TOKEN = 500
+const ESTIMATED_RAW_AUDIO_BYTES_PER_TOKEN = 3000
+const RAW_AUDIO_FORMATS = new Set(['wav', 'aiff'])
 const CONTEXT_LENGTH_CACHE_MS = 10 * 60_000
 /**
  * Longest a turn's first request waits on the context window lookup. A slower
@@ -763,7 +770,7 @@ function reasoningChars(message: LLMMessage): number {
  */
 export function estimateUsage(messages: LLMMessage[], tools: ToolDefinition[], replyText: string): ContextUsage {
   let chars = JSON.stringify(tools).length
-  let images = 0
+  let mediaTokens = 0
 
   for (const message of messages) {
     if (typeof message.content === 'string') {
@@ -771,7 +778,12 @@ export function estimateUsage(messages: LLMMessage[], tools: ToolDefinition[], r
     } else if (message.content) {
       for (const part of message.content) {
         if (part.type === 'text') chars += part.text.length
-        else images += 1
+        else if (part.type === 'image_url') mediaTokens += ESTIMATED_TOKENS_PER_IMAGE
+        else {
+          const { data, format } = part.input_audio
+          mediaTokens += Math.ceil(data.length * 3 / 4
+            / (RAW_AUDIO_FORMATS.has(format) ? ESTIMATED_RAW_AUDIO_BYTES_PER_TOKEN : ESTIMATED_AUDIO_BYTES_PER_TOKEN))
+        }
       }
     }
     for (const toolCall of message.tool_calls ?? []) {
@@ -781,7 +793,7 @@ export function estimateUsage(messages: LLMMessage[], tools: ToolDefinition[], r
   }
 
   return {
-    promptTokens: Math.ceil(chars / ESTIMATED_CHARS_PER_TOKEN) + images * ESTIMATED_TOKENS_PER_IMAGE,
+    promptTokens: Math.ceil(chars / ESTIMATED_CHARS_PER_TOKEN) + mediaTokens,
     completionTokens: Math.ceil(replyText.length / ESTIMATED_CHARS_PER_TOKEN),
     contextLength: null,
     estimated: true
@@ -827,7 +839,7 @@ export class LlmService {
     getSettings: () => Settings
     /** Builds the system prompt from the conversation's own context profile. */
     getSystemPrompt: (conversationId: string) => string
-    /** Bytes of a saved image, which messages refer to by id. */
+    /** Bytes of a saved image or recording, which messages refer to by id. */
     getAttachmentBlob?: (blobId: string) => AttachmentBlob | null
     /** IANA time zone for message times; defaults to this computer's. */
     timeZone?: string
@@ -852,6 +864,15 @@ export class LlmService {
     const mode = this.visionMode(settings, provider, model)
     if (mode !== 'auto') return mode === 'on'
     return LOCAL_PROVIDERS.has(provider) ? info.capabilities.vision === true : info.capabilities.vision !== false
+  }
+
+  /**
+   * Whether recordings the user attaches go to the model, by the same rule as
+   * images on Auto: unless the server says the model takes no audio, or for a
+   * local model only when its server says it does.
+   */
+  private acceptsAudio(provider: ProviderName, info: ModelInfo): boolean {
+    return LOCAL_PROVIDERS.has(provider) ? info.capabilities.audio === true : info.capabilities.audio !== false
   }
 
   /**
@@ -898,16 +919,12 @@ export class LlmService {
     return this.availableTools(settings)
   }
 
-  private isImageAttachment(attachment: Attachment): attachment is ImageAttachment {
-    return attachment.kind === 'image'
-  }
-
-  /** The image as a data: URL for the provider, or null if it was removed or is missing. */
-  private imageDataUrl(image: ImageAttachment): string | null {
-    if (image.removed) return null
-    if (typeof image.dataUrl === 'string' && image.dataUrl.length > 0) return image.dataUrl
-    if (!image.blobId) return null
-    const blob = this.getAttachmentBlob(image.blobId)
+  /** The image or recording as a data: URL, or null if it was removed or is missing. */
+  private mediaDataUrl(media: MediaAttachment): string | null {
+    if (media.removed) return null
+    if (typeof media.dataUrl === 'string' && media.dataUrl.length > 0) return media.dataUrl
+    if (!media.blobId) return null
+    const blob = this.getAttachmentBlob(media.blobId)
     return blob ? `data:${blob.mimeType};base64,${blob.data.toString('base64')}` : null
   }
 
@@ -932,7 +949,7 @@ export class LlmService {
   /** Each attached text file as a tagged block: name, detected type and size, then the content. */
   private buildTextAttachmentBlocks(attachments: Attachment[]): string[] {
     return attachments
-      .filter((attachment) => !this.isImageAttachment(attachment))
+      .filter((attachment) => !isMediaAttachment(attachment))
       .map((attachment) => {
         const name = this.escapeTagAttribute(attachment.name)
         const type = this.escapeTagAttribute(detectFileType(attachment.name))
@@ -1009,38 +1026,57 @@ export class LlmService {
 
   /**
    * A user turn in the order models are trained to read: when it was sent,
-   * then the attachments (each image after a "Image N: name" label, then the
-   * text files), and the user's own words last. Plain text unless it carries
-   * images the model can see.
+   * then the attachments (each image after a "Image N: name" label, each
+   * recording likewise, then the text files), and the user's own words last.
+   * Plain text unless it carries images or audio the model can take; one it
+   * can't take leaves a note in its place.
    */
   private buildUserMessageContent(
     content: string,
     attachments: Attachment[] | undefined,
-    acceptsImages: boolean,
+    accepts: { images: boolean; audio: boolean },
     sentAt: string | null,
     withImageIds = false
   ): LLMMessageContent {
-    const parts: Array<LLMTextContentPart | LLMImageUrlContentPart> = []
+    const parts: LLMContentPart[] = []
     let text: string[] = sentAt ? [`<sent_at>${sentAt}</sent_at>`] : []
     const flushText = () => {
       if (text.length > 0) parts.push({ type: 'text', text: text.join('\n\n') })
       text = []
     }
 
-    const images = (attachments ?? []).filter((attachment) => this.isImageAttachment(attachment))
+    const images = (attachments ?? []).filter((attachment) => attachment.kind === 'image')
     images.forEach((image, index) => {
       // With generate_image offered, the model can pass an attached picture on to edit.
       const id = withImageIds && image.blobId && !image.removed ? ` (image_id: ${imageIdFor(image.blobId)})` : ''
       const label = `Image ${index + 1}: ${image.name}${id}`
-      const url = this.imageDataUrl(image)
+      const url = this.mediaDataUrl(image)
       if (!url) {
         text.push(`${label} [removed by the user to free space]`)
-      } else if (!acceptsImages) {
+      } else if (!accepts.images) {
         text.push(`${label} [not shown: this model didn't report image support]`)
       } else {
         text.push(label)
         flushText()
         parts.push({ type: 'image_url', image_url: { url } })
+      }
+    })
+
+    const recordings = (attachments ?? []).filter((attachment) => attachment.kind === 'audio')
+    recordings.forEach((recording, index) => {
+      const label = `Audio ${index + 1}: ${recording.name}`
+      const url = this.mediaDataUrl(recording)
+      if (!url) {
+        text.push(`${label} [removed by the user to free space]`)
+      } else if (!accepts.audio) {
+        text.push(`${label} [not sent: this model didn't report audio support]`)
+      } else {
+        text.push(label)
+        flushText()
+        parts.push({
+          type: 'input_audio',
+          input_audio: { data: url.slice(url.indexOf(',') + 1), format: AUDIO_FORMAT_BY_MIME_TYPE[recording.mimeType] }
+        })
       }
     })
 
@@ -1109,7 +1145,10 @@ export class LlmService {
       // give them, and a later turn's replay matches this request exactly.
       const toolCallIds = new Set<string>()
       const messages = this.buildHistory(request, settings, {
-        acceptsImages: this.acceptsImages(settings, request.provider, request.model, info),
+        accepts: {
+          images: this.acceptsImages(settings, request.provider, request.model, info),
+          audio: this.acceptsAudio(request.provider, info)
+        },
         showsToolImages: imagesShownToModel,
         imageIds: availableToolNames.has(GENERATE_IMAGE_TOOL) || availableToolNames.has(GENERATE_VIDEO_TOOL)
       }, toolCallIds)
@@ -1366,7 +1405,7 @@ export class LlmService {
   private buildHistory(
     request: LLMRequest,
     settings: Settings,
-    images: { acceptsImages: boolean; showsToolImages: boolean; imageIds: boolean },
+    media: { accepts: { images: boolean; audio: boolean }; showsToolImages: boolean; imageIds: boolean },
     toolCallIds: Set<string> = new Set()
   ): LLMMessage[] {
     const summaryIndex = request.messages.map((msg) => msg.role).lastIndexOf('system')
@@ -1391,7 +1430,7 @@ export class LlmService {
         const sentAt = formatMessageTime(msg.timestamp, this.timeZone)
         messages.push({
           role: msg.role,
-          content: this.buildUserMessageContent(msg.content, msg.attachments, images.acceptsImages, sentAt, images.imageIds)
+          content: this.buildUserMessageContent(msg.content, msg.attachments, media.accepts, sentAt, media.imageIds)
         })
         continue
       }
@@ -1410,7 +1449,7 @@ export class LlmService {
         const reasoning = saved
           ? savedReasoningLookup(saved, reasoningRequired)
           : reasoningRequired ? splitThinkingBlocks(msg.thinking) : undefined
-        const toolImages = images.showsToolImages
+        const toolImages = media.showsToolImages
           ? (round: ToolCall[]) => buildToolImagesMessage(round, (image) => this.toolImageUrl(image))
           : undefined
         messages.push(...buildPastReplyMessages(content, msg.toolCalls, toolCallIds, reasoning, toolImages))
@@ -1454,13 +1493,16 @@ export class LlmService {
       const contextLength = this.effectiveContextLength(request.provider, info, windowSetting)
       const tools = this.toolsFor(settings, request.provider, request.model, info)
       // The same history the chat's replies send, so it can be read from the cache.
-      const images = {
-        acceptsImages: this.acceptsImages(settings, request.provider, request.model, info),
+      const media = {
+        accepts: {
+          images: this.acceptsImages(settings, request.provider, request.model, info),
+          audio: this.acceptsAudio(request.provider, info)
+        },
         showsToolImages: this.showsToolImages(settings, request.provider, request.model, info),
         imageIds: tools.some((tool) => tool.function.name === GENERATE_IMAGE_TOOL || tool.function.name === GENERATE_VIDEO_TOOL)
       }
 
-      const messages = this.buildHistory(request, settings, images)
+      const messages = this.buildHistory(request, settings, media)
       const instruction: LLMMessage = { role: 'user', content: compactionPrompt() }
 
       // The chat may already be past the window: shorten old tool results, then
@@ -1507,7 +1549,7 @@ export class LlmService {
       const summary = text.trim()
       if (!summary) throw new Error('The model returned an empty summary, so nothing was compacted.')
 
-      const after = this.buildHistory({ ...request, messages: [{ role: 'system', content: summary, timestamp: '' }] }, settings, images)
+      const after = this.buildHistory({ ...request, messages: [{ role: 'system', content: summary, timestamp: '' }] }, settings, media)
       return { summary, usage: { ...estimateUsage(after, tools, ''), contextLength } }
     } finally {
       if (this.activeStreams.get(channel) === stream) this.activeStreams.delete(channel)

@@ -35,7 +35,9 @@ function extractThinking(value: unknown): string {
 /**
  * A message's content as Ollama takes it: the text, and the images as base64
  * in a separate list (their "Image N: name" labels stay in the text). LlmService
- * only sends images to models that report vision.
+ * only sends images to models that report vision, and audio to ones that
+ * report audio. Audio goes in the same list, where Ollama tells it apart by
+ * its bytes; it reads WAV only.
  */
 function toOllamaContent(content: LLMMessageContent | null): { content: string; images?: string[] } {
   if (typeof content === 'string') return { content }
@@ -50,6 +52,11 @@ function toOllamaContent(content: LLMMessageContent | null): { content: string; 
       if (part.text.trim().length > 0) {
         textParts.push(part.text)
       }
+      continue
+    }
+    if (part.type === 'input_audio') {
+      if (part.input_audio.format === 'wav') images.push(part.input_audio.data)
+      else textParts.push(`[not sent: Ollama takes audio as WAV files only, and this is ${part.input_audio.format}]`)
       continue
     }
     const match = /^data:[^;,]+;base64,(.+)$/s.exec(part.image_url.url)
@@ -376,7 +383,7 @@ export class OllamaProvider extends BaseLLMProvider {
   }
 
   /**
-   * Capabilities from /api/show (Ollama lists `tools`, `vision`, `thinking`
+   * Capabilities from /api/show (Ollama lists `tools`, `vision`, `audio`
    * and more). The window is the loaded one; before the model is loaded, the
    * Modelfile's num_ctx when it sets one, otherwise unknown (Ollama's default
    * applies, which no endpoint reports).
@@ -390,7 +397,7 @@ export class OllamaProvider extends BaseLLMProvider {
     ])
     const listed = Array.isArray(shown?.capabilities) ? shown.capabilities : null
     const capabilities: ModelCapabilities = listed
-      ? { tools: listed.includes('tools'), vision: listed.includes('vision') }
+      ? { tools: listed.includes('tools'), vision: listed.includes('vision'), audio: listed.includes('audio') }
       : {}
     return { contextLength: loaded ?? parseNumCtx(shown?.parameters), capabilities }
   }

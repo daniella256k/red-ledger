@@ -26,7 +26,7 @@
 
 **Research tools built in.** Web search, Wikipedia, page fetching, diagrams, and optional image and video generation. Add more through MCP servers.
 
-**Attach almost anything.** Code and text files, PDFs, Word documents, spreadsheets (Excel, OpenDocument, Numbers, CSV) and images for vision models.
+**Attach almost anything.** Code and text files, PDFs, Word documents, spreadsheets (Excel, OpenDocument, Numbers, CSV), images for vision models and recordings for models that take audio.
 
 **Chats that keep up.** Replies run in the background, so several chats can work at once while you read or write elsewhere. Retry and Edit keep every version of a message, and Fork copies a branch into a new chat.
 
@@ -189,6 +189,8 @@ Add stdio or Streamable HTTP servers under **Settings > Connections**. Their too
 - **Documents:** text is extracted from PDF and Word (`.doc`, `.docx`) files.
 - **Spreadsheets:** Excel (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`), OpenDocument (`.ods`), Apple Numbers and older formats are converted to CSV per sheet, keeping cell ranges, hyperlinks (as Markdown links), formulas and named ranges. `.csv` and `.tsv` attach as they are.
 - **Images:** `.png`, `.jpg`/`.jpeg`, `.webp` and `.gif`, for models with vision.
+- **Audio:** `.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`/`.opus`, `.flac` and `.aiff`, for models that take audio, up to 14 MB per chat. Which formats work depends on the model; Ollama takes `.wav` only.
+- A model whose server says it can't take images or audio gets a note with the file's name instead.
 
 </details>
 
@@ -208,7 +210,7 @@ Everything lives in the app's user data folder.
 
 **API keys.** Keys are kept out of `settings.json` and stored encrypted in `api-keys.json`. A key entered as `${env:NAME}` (for example `${env:OPENAI_API_KEY}`) is kept as written and read from the environment instead. Without a usable keychain (some Linux setups, including Electron's `basic_text` fallback, which protects nothing), keys stay in `settings.json` and Settings tells you so. Keys from earlier versions move to the right place on first launch. The keychain is tied to your OS account, so a copied profile or portable folder needs its keys entered again.
 
-**Chats.** Messages form a tree: each one records the message it follows, so a retry or edit adds a sibling instead of replacing anything. A chat shows one branch at a time and remembers which. Images are stored once each, keyed by their SHA-256, and shared by every message and fork that uses them. Text attachments stay inside their message. Each chat also remembers its workspace folder and context profile.
+**Chats.** Messages form a tree: each one records the message it follows, so a retry or edit adds a sibling instead of replacing anything. A chat shows one branch at a time and remembers which. Images and recordings are stored once each, keyed by their SHA-256, and shared by every message and fork that uses them. Text attachments stay inside their message. Each chat also remembers its workspace folder and context profile.
 
 **File history.** Before a reply first changes a workspace file, the file's previous content is saved in `conversations.db` (gzipped, stored once per distinct content; files over 25 MB are skipped). **Undo file changes** on a reply restores those files and deletes files the reply created, after a confirmation that lists each file and warns about any changed since. History is deleted along with its reply or chat. Nothing is written next to your files.
 

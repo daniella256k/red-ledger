@@ -530,8 +530,8 @@ describe('OpenRouter model vision', () => {
       }
     })
     const provider = new OpenAIProvider('', 'https://openrouter.ai/api/v1')
-    expect((await provider.getModelInfo('deepseek/flash')).capabilities).toEqual({ vision: true })
-    expect((await provider.getModelInfo('text/only')).capabilities).toEqual({ vision: false })
+    expect((await provider.getModelInfo('deepseek/flash')).capabilities).toEqual({ vision: true, audio: false })
+    expect((await provider.getModelInfo('text/only')).capabilities).toEqual({ vision: false, audio: false })
     expect((await provider.getModelInfo('unknown/model')).capabilities).toEqual({})
   })
 })

@@ -5,9 +5,11 @@ import type { LlmService } from './LlmService'
 import { parseStoredToolCalls } from '../../src/lib/storedToolCalls'
 import { THINKING_BLOCK_SEPARATOR } from '../../src/lib/thinking'
 import { DEFAULT_CHAT_TITLE, fallbackChatTitle, sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
+import { MAX_AUDIO_BYTES, audioBytes } from '../../src/lib/attachments'
 import { contextRatio, shouldAutoCompact } from '../../src/lib/contextUsage'
 import { describeError, log } from '../lib/log'
 import type {
+  Attachment,
   CompactStartResult,
   ContextUsage,
   ConversationRequestInfo,
@@ -113,6 +115,27 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/**
+ * Why these attachments' audio can't be sent, or null. Each request carries
+ * the whole chat, recordings included, so past the limit every later message
+ * would fail too; refused before anything is saved, the message goes back in
+ * the box.
+ */
+function audioProblem(chat: Message[], attachments: Attachment[] | undefined): string | null {
+  const added = audioBytes(attachments)
+  if (added === 0) return null
+  const sent = chat
+    .slice(chat.map((m) => m.role).lastIndexOf('system') + 1)
+    .reduce((sum, m) => sum + audioBytes(m.attachments), 0)
+  if (added + sent <= MAX_AUDIO_BYTES) return null
+  const inMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  const limit = `${MAX_AUDIO_BYTES / (1024 * 1024)} MB`
+  return sent === 0
+    ? `The audio in this message is ${inMb(added)}, over the ${limit} limit. Remove a file and send again.`
+    : `This chat already has ${inMb(sent)} of audio, and this message would add ${inMb(added)}. A chat can hold ${limit}, `
+      + 'because all of it is sent with every message. Start a new chat for this one, or compact this chat first.'
+}
+
 /** Ends with a period, so another sentence can follow it. */
 function asSentence(text: string): string {
   const trimmed = text.trim()
@@ -182,6 +205,11 @@ export class TurnService {
     }
     if (request.kind === 'edit' && !request.content.trim() && !promptedMessage!.attachments?.length) {
       throw new Error('There is nothing to send.')
+    }
+
+    if (request.kind === 'send') {
+      const problem = audioProblem(existing, request.attachments)
+      if (problem) throw new Error(problem)
     }
 
     // A chat's first message settles its provider, model and folder.

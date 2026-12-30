@@ -1,12 +1,13 @@
 import { readFileSync, statSync } from 'fs'
 import { basename, extname } from 'path'
 import { DocumentExtractionError, extractDocumentText } from './DocumentTextService'
-import type { Attachment, AttachmentParseResult, ImageAttachmentMimeType } from '../../src/types'
+import { MAX_AUDIO_BYTES } from '../../src/lib/attachments'
+import type { Attachment, AttachmentParseResult, AudioAttachmentMimeType, ImageAttachmentMimeType } from '../../src/types'
 
 /**
  * Attachment parsing for files picked in the dialog or dropped on the chat.
  *
- * Images, PDFs, Word files and spreadsheets are recognized by extension;
+ * Images, audio, PDFs, Word files and spreadsheets are recognized by extension;
  * documents are reduced to their extracted text (spreadsheets as CSV per
  * sheet). Everything else is accepted as long as the content is text, so scripts, configs and markup files
  * (.py, .yaml, .json, .xml, .css, Dockerfile, .env, ...) attach without
@@ -19,6 +20,19 @@ export const IMAGE_MIME_BY_EXTENSION: Record<string, ImageAttachmentMimeType> = 
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif'
+}
+
+export const AUDIO_MIME_BY_EXTENSION: Record<string, AudioAttachmentMimeType> = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff'
 }
 
 /**
@@ -99,24 +113,25 @@ export function decodeText(buffer: Buffer): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
 }
 
+/** An image or recording as a data: URL, unless it is empty or too big to send. */
+function readMediaFile(filePath: string, mimeType: string, maxBytes: number): string {
+  const { size } = statSync(filePath)
+  if (size > maxBytes) throw new AttachmentError(`too large, the limit is ${maxBytes / (1024 * 1024)} MB`)
+  if (size === 0) throw new AttachmentError('empty file')
+  return `data:${mimeType};base64,${readFileSync(filePath).toString('base64')}`
+}
+
 export async function parseAttachmentFile(filePath: string): Promise<Attachment> {
   const fileName = basename(filePath)
   const extension = extname(filePath).toLowerCase()
-  const imageMime = IMAGE_MIME_BY_EXTENSION[extension]
 
+  const imageMime = IMAGE_MIME_BY_EXTENSION[extension]
   if (imageMime) {
-    const { size } = statSync(filePath)
-    if (size > MAX_IMAGE_ATTACHMENT_BYTES) {
-      throw new AttachmentError('too large')
-    }
-    if (size === 0) throw new AttachmentError('empty file')
-    const base64Image = readFileSync(filePath).toString('base64')
-    return {
-      kind: 'image',
-      name: fileName,
-      mimeType: imageMime,
-      dataUrl: `data:${imageMime};base64,${base64Image}`
-    }
+    return { kind: 'image', name: fileName, mimeType: imageMime, dataUrl: readMediaFile(filePath, imageMime, MAX_IMAGE_ATTACHMENT_BYTES) }
+  }
+  const audioMime = AUDIO_MIME_BY_EXTENSION[extension]
+  if (audioMime) {
+    return { kind: 'audio', name: fileName, mimeType: audioMime, dataUrl: readMediaFile(filePath, audioMime, MAX_AUDIO_BYTES) }
   }
 
   const documentText = await extractDocumentText(filePath)
