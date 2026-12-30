@@ -1,0 +1,41 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.4.1'
+    }
+}
+
+apply from: "variables.gradle"
+
+ext {
+    // The Node runtime this app ships (see vendor/README.md), in place of the plugin's older default.
+    nodejsMobileAndroidUrl = file('../vendor/node-runtime/runtime.zip').toURI().toString()
+    nodejsMobileAndroidSha256 = '8d563b4b51c3308a5ae97553294c890725b0bd71d7a2d24a2ba77d74115dbbc7'
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+// Only 64-bit ARM: the one kind of phone the database library was fetched for.
+subprojects { project ->
+    project.plugins.withId('com.android.library') {
+        project.androidComponents.finalizeDsl { android ->
+            android.defaultConfig.ndk.abiFilters.clear()
+            android.defaultConfig.ndk.abiFilters.add('arm64-v8a')
+            // Keeps this PC's folder names out of the compiled library.
+            def folder = rootProject.projectDir.parentFile.absolutePath.replace('\\', '/')
+            android.defaultConfig.externalNativeBuild.cmake.cppFlags.add("-ffile-prefix-map=${folder}/=")
+        }
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

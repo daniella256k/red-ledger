@@ -1,0 +1,173 @@
+@import "@red-ledger/src/styles/index.css";
+@source "./**/*.tsx";
+
+/* Everything the desktop shows on hover is always there, at a size a finger can hit. */
+.mobile-app .message-actions,
+.mobile-app .message-collapse-toggle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mobile-app .message-actions {
+  height: 32px;
+}
+
+.mobile-app .message-action-btn {
+  min-width: 32px;
+  min-height: 32px;
+  color: rgb(var(--color-message-action) / 0.55);
+}
+
+.mobile-app .conversation-item {
+  min-height: 48px;
+}
+
+/* The open chat's row shows its pin, rename and delete buttons. */
+.mobile-app .conversation-item.active > .hidden {
+  display: flex;
+}
+
+.mobile-app .conversation-item.active > .hidden button {
+  display: flex;
+  min-width: 36px;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Replies use the whole width. The user's own messages stay a little narrower, to tell them apart. */
+.mobile-app .message-bubble.assistant,
+.mobile-app .assistant-message-shell,
+.mobile-app .assistant-reply-column {
+  max-width: 100%;
+}
+
+.mobile-app .message-bubble.user {
+  max-width: 92%;
+}
+
+.mobile-chat .overflow-y-auto.px-4 {
+  padding-inline: 0.75rem;
+}
+
+/* Android zooms nothing in, but smaller text than this is hard to type into. */
+.mobile-app textarea,
+.mobile-app input:not([type="checkbox"]):not([type="range"]),
+[data-host-dialog] input {
+  font-size: 16px;
+}
+
+/* Room for the corner buttons beside the chat's title. */
+.mobile-chat > div > .relative.border-b {
+  min-height: 48px;
+  padding-inline: 3rem;
+}
+
+.mobile-corner {
+  position: absolute;
+  top: 2px;
+  z-index: 20;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  color: rgb(var(--color-soft-charcoal) / 0.7);
+}
+
+.mobile-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgb(0 0 0 / 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.mobile-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mobile-drawer {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 31;
+  width: min(88%, 380px);
+  transform: translateX(-102%);
+  visibility: hidden;
+  transition: transform 180ms ease, visibility 0s 180ms;
+}
+
+.mobile-drawer.is-open {
+  transform: none;
+  visibility: visible;
+  transition: transform 180ms ease;
+}
+
+/* Context, from the other side. */
+.mobile-drawer.is-right {
+  inset: 0 0 0 auto;
+  width: min(92%, 420px);
+  transform: translateX(102%);
+}
+
+.mobile-drawer.is-right.is-open {
+  transform: none;
+}
+
+.mobile-drawer.is-right .btn-xs {
+  min-width: 34px;
+  min-height: 34px;
+}
+
+.mobile-sheet {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 31;
+  display: flex;
+  max-height: 92%;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px 16px 0 0;
+  background: rgb(var(--color-paper));
+}
+
+.mobile-sheet.is-full {
+  height: 92%;
+}
+
+/* Pop-up messages clear the message box. */
+.mobile-app ~ .fixed.bottom-4 {
+  right: 0.75rem;
+  bottom: 6.5rem;
+  left: 0.75rem;
+  max-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-backdrop,
+  .mobile-drawer {
+    transition: none;
+  }
+}
+
+/* The model, effort and context meter share one line: the model gives way first. Compact is in the menu. */
+.mobile-chat .border-t > .mt-2.flex > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.mobile-chat .border-t > .mt-2.flex > .ml-auto > button {
+  display: none;
+}
+
+.mobile-chat .border-t > .mt-2.flex [role="img"] > div {
+  width: 2.5rem;
+}
+
+/* Long unbroken text (addresses, JSON) wraps instead of making the chat scroll sideways. Code blocks and tables still scroll by themselves. */
+.mobile-chat .message-bubble {
+  overflow-wrap: anywhere;
+}

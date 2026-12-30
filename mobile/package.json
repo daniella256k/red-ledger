@@ -1,0 +1,30 @@
+{
+  "name": "red-ledger-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Red Ledger for Android: the desktop app's own backend and UI in a Capacitor shell",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "@capawesome/capacitor-nodejs": "0.4.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1",
+    "esbuild": "0.28.2"
+  },
+  "scripts": {
+    "fetch": "node scripts/fetch-vendor.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs",
+    "typecheck": "node ../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "dev": "node dev/server.mjs",
+    "android": "npm run build && node scripts/sync-android.mjs && powershell -ExecutionPolicy Bypass -File scripts/gradle.ps1 :app:assembleDebug",
+    "phone": "node scripts/phone.mjs",
+    "release:build": "npm run build && npm test && npm run typecheck && node scripts/sync-android.mjs && powershell -ExecutionPolicy Bypass -File scripts/gradle.ps1 :app:assembleRelease"
+  }
+}

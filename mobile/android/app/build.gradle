@@ -1,0 +1,60 @@
+apply plugin: 'com.android.application'
+
+// The version is the one in package.json: 1.2.3 is version code 10203.
+def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def (major, minor, patch) = appVersion.tokenize('.')*.toInteger()
+
+android {
+    namespace = 'com.redledger.app'
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        // Never change this once it is released: Android would take it for another app.
+        applicationId = 'com.redledger.app'
+        minSdk = rootProject.ext.minSdkVersion
+        targetSdk = rootProject.ext.targetSdkVersion
+        versionCode = major * 10000 + minor * 100 + patch
+        versionName = appVersion
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+    buildTypes {
+        debug {
+            resValue 'string', 'app_name', 'Red Ledger Test'
+        }
+        release {
+            // Signed afterwards by scripts/release.ps1, which asks for the key's password.
+            resValue 'string', 'app_name', 'Red Ledger'
+            minifyEnabled = false
+        }
+    }
+    buildFeatures {
+        resValues = true
+    }
+    androidResources {
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+    packaging {
+        jniLibs {
+            // Unpacked on install, so Node can open the database library by its path.
+            // That library is unpacked from vendor/ by scripts/sync-android.mjs.
+            useLegacyPackaging = true
+        }
+    }
+}
+
+// Test builds are a separate app beside the real one, and the only one scripts/phone.mjs touches.
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        variant.applicationId.set('com.redledger.prototype')
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:${rootProject.ext.androidxAppCompatVersion}"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:${rootProject.ext.androidxCoordinatorLayoutVersion}"
+    implementation "androidx.core:core-splashscreen:${rootProject.ext.coreSplashScreenVersion}"
+    implementation project(':capacitor-android')
+}
+
+apply from: 'capacitor.build.gradle'

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The only folders a file can be shared from. -->
+<paths>
+    <files-path name="workspaces" path="workspaces/" />
+    <cache-path name="clipboard" path="clipboard/" />
+</paths>

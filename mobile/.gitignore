@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.dev-data/
+.test-data/
+.gradle-home/
+
+# Fetched by npm run fetch, and unpacked by scripts/sync-android.mjs
+vendor/*
+!vendor/README.md
+android/app/src/main/jniLibs/
+
+# Signed builds and keys
+release/
+*.p12
+*.jks
+*.keystore

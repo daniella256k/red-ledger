@@ -68,6 +68,8 @@ export default defineConfig({
   },
   renderer: {
     root: '.',
+    // The Android app has its own build; its files must not reload this one.
+    server: { watch: { ignored: ['**/mobile/**'] } },
     build: {
       outDir: 'out/renderer',
       // Fonts stay files: the CSP's font-src 'self' blocks data: URIs.

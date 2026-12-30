@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "checkJs": false,
+    "noUnusedLocals": true,
+    "typeRoots": ["../node_modules/@types"],
+    "types": ["node"],
+    "paths": {
+      "@/*": ["../src/*"],
+      "@red-ledger/*": ["../*"],
+      "@capacitor/*": ["./node_modules/@capacitor/*"],
+      "@capawesome/*": ["./node_modules/@capawesome/*"],
+      "react": ["../node_modules/@types/react"],
+      "react/jsx-runtime": ["../node_modules/@types/react/jsx-runtime"],
+      "react-dom/client": ["../node_modules/@types/react-dom/client"],
+      "*": ["../node_modules/@types/*", "./node_modules/*", "../node_modules/*"]
+    }
+  },
+  "include": ["node/**/*.ts", "web/**/*.ts", "web/**/*.tsx", "test/**/*.ts", "types.d.ts"]
+}

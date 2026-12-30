@@ -1,0 +1,9 @@
+{
+  "appId": "com.redledger.app",
+  "appName": "Red Ledger",
+  "webDir": "dist/www",
+  "loggingBehavior": "none",
+  "android": {
+    "minWebViewVersion": 120
+  }
+}
