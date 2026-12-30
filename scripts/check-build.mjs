@@ -173,11 +173,15 @@ async function checkWorker() {
   // Lane, task, payload, and what a correct result looks like.
   const checks = [
     ['thread', 'grep', { workspaceRoot: dir, options: { pattern: 'needle' } },
-      (r) => Array.isArray(r) && r.length === 1 && r[0].path === 'notes.md' && r[0].line === 2],
+      (r) => r?.matches?.length === 1 && r.matches[0].path === 'notes.md' && r.matches[0].line === 2],
+    ['thread', 'extractWebPage', { html: '<title>Build check</title><p>See <a href="/b">this</a></p>', url: 'https://example.com/a' },
+      (r) => r?.title === 'Build check' && r.markdown.includes('[this](https://example.com/b)')],
     ['thread', 'calculate', { expression: '5 km/h to m/s', options: {} },
       (r) => r?.result === '1.3888888888889 m / s' && r.type === 'Unit'],
     ['process', 'sliceTextFile', { filePath: join(dir, 'lines.txt'), options: { offset: 49 } },
       (r) => r?.content === '49 | line 49\n50 | line 50' && r.total_lines === 50],
+    ['process', 'extractPdf', { data: new Uint8Array(readFileSync(join(dir, 'report.pdf'))) },
+      (r) => typeof r === 'string' && r.includes('Build check text')],
     ['process', 'extractDocument', { filePath: join(dir, 'report.pdf') },
       (r) => typeof r === 'string' && r.includes('Build check text')]
   ]

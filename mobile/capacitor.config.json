@@ -4,6 +4,7 @@
   "webDir": "dist/www",
   "loggingBehavior": "none",
   "android": {
-    "minWebViewVersion": 120
+    "minWebViewVersion": 120,
+    "zoomEnabled": true
   }
 }

@@ -66,9 +66,11 @@ export function useRightPanelSwipe({ root, panel, backdrop, open, enabled, setOp
       const target = event.target
       if (event.touches.length !== 1 || !(target instanceof Element) || !panel.current) return
       const { identifier, clientX, clientY } = event.touches[0]
-      if (target.closest('input[type="range"]') || document.querySelector('[data-host-dialog], .modal-open, [aria-modal="true"]')) return
+      if (target.closest('input[type="range"]') || document.querySelector('[data-host-dialog], .model-browser, .modal-open, [aria-modal="true"]')) return
       if (!open && clientX < window.innerWidth - START_ZONE) return
       if (window.getSelection()?.isCollapsed === false) return
+      // Zoomed in, one finger moves around the page.
+      if ((window.visualViewport?.scale ?? 1) > 1.01) return
       const atEdge = !open && clientX > window.innerWidth - EDGE
       if (!atEdge && scrollsSideways(target, area, open)) return
       drag = {

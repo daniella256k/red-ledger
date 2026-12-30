@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Menu, MoreVertical, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { FilePlus, Menu, MoreVertical } from 'lucide-react'
 import { Sidebar } from '@/components/Sidebar'
 import { ChatPanel } from '@/components/Chat/ChatPanel'
 import { ContextPanel } from '@/components/Context/ContextPanel'
@@ -10,10 +10,13 @@ import { formatError } from '@/lib/errors'
 import { APP_NAME, APP_VERSION } from '@/lib/appInfo'
 import { emitLocal, ipcRenderer } from './electron'
 import { useBackLayer } from './back'
+import { ChatMenu, useChatHold } from './ChatMenu'
+import { JumpToLatest } from './JumpToLatest'
+import { MenuItem, SheetFrame } from './Sheet'
 import { useRightPanelSwipe } from './swipe'
 import mobilePackage from '../package.json'
 
-type Sheet = 'menu' | 'log' | null
+type Sheet = 'menu' | 'log' | { chatId: string } | { help: string } | null
 
 async function addFiles(): Promise<void> {
   try {
@@ -46,6 +49,17 @@ export function Layout() {
     open: contextOpen, enabled: !drawerOpen && sheet === null, setOpen: setContextOpen
   })
 
+  const drawer = useRef<HTMLElement>(null)
+  const chat = useRef<HTMLElement>(null)
+  const openChatMenu = useCallback((chatId: string) => setSheet({ chatId }), [])
+  useChatHold(drawer, openChatMenu)
+
+  // What the desktop shows when the mouse rests on it.
+  const showHelp = (event: MouseEvent) => {
+    const help = event.target instanceof Element ? event.target.closest('[data-help]')?.getAttribute('title') : null
+    if (help) setSheet({ help })
+  }
+
   // Off the bar under the message box, where there's no room for its name and a stray tap would run it.
   const { compact, isStreaming } = useStreaming()
   const canCompact = useConversationStore((s) => {
@@ -66,9 +80,10 @@ export function Layout() {
   }
 
   return (
-    <div ref={root} className="mobile-app relative h-full w-full overflow-hidden">
-      <main className="mobile-chat h-full" inert={drawerOpen || contextOpen || sheet !== null}>
+    <div ref={root} className="mobile-app relative h-full w-full overflow-hidden" onClick={showHelp}>
+      <main ref={chat} className="mobile-chat relative h-full" inert={drawerOpen || contextOpen || sheet !== null}>
         <ChatPanel />
+        <JumpToLatest chat={chat} />
         <button className="mobile-corner left-1" onClick={() => setDrawerOpen(true)} aria-label="Chats, files and settings">
           <Menu size={20} />
         </button>
@@ -78,21 +93,28 @@ export function Layout() {
       </main>
 
       <div className={`mobile-backdrop ${drawerOpen ? 'is-open' : ''}`} onClick={closeDrawer} />
-      <aside className={`mobile-drawer ${drawerOpen ? 'is-open' : ''}`} inert={!drawerOpen}>
-        <Sidebar />
+      <aside ref={drawer} className={`mobile-drawer ${drawerOpen ? 'is-open' : ''}`} inert={!drawerOpen || sheet !== null}>
+        <Sidebar
+          onOpenChat={closeDrawer}
+          workspaceActions={(
+            <button onClick={() => void addFiles()} className="btn btn-sm btn-ghost mx-auto flex w-full max-w-[300px] gap-2">
+              <FilePlus size={14} />
+              Add files
+            </button>
+          )}
+        />
       </aside>
 
       {/* Always there, so an edit that isn't saved yet survives closing it. */}
       <div ref={contextBackdrop} className={`mobile-backdrop ${contextOpen ? 'is-open' : ''}`} onClick={closeContext} />
       <aside ref={contextPanel} className={`mobile-drawer is-right ${contextOpen ? 'is-open' : ''}`} aria-label="Context" inert={!contextOpen}>
-        <ContextPanel />
+        <ContextPanel oneAtATime />
       </aside>
 
       {sheet === 'menu' && (
         <SheetFrame onClose={closeSheet}>
           <MenuItem onClick={run(() => setContextOpen(true))}>Context</MenuItem>
           {canCompact && !isStreaming && <MenuItem onClick={run(() => void compact())}>Compact this chat</MenuItem>}
-          <MenuItem onClick={run(() => void addFiles())}>Add files to the workspace</MenuItem>
           <MenuItem onClick={run(() => emitLocal('menu:action', 'exportChat'))}>Export chat</MenuItem>
           <MenuItem onClick={run(() => emitLocal('menu:action', 'importChat'))}>Import chat</MenuItem>
           <MenuItem onClick={() => setSheet('log')}>View log</MenuItem>
@@ -102,33 +124,14 @@ export function Layout() {
       {sheet === 'log' && (
         <SheetFrame title="Log" full onClose={closeSheet}><LogView /></SheetFrame>
       )}
+      {sheet !== null && typeof sheet === 'object' && ('chatId' in sheet
+        ? <ChatMenu chatId={sheet.chatId} onClose={closeSheet} />
+        : (
+          <SheetFrame title="Help" onClose={closeSheet}>
+            <p className="overflow-y-auto whitespace-pre-line px-4 py-2 text-sm leading-relaxed text-soft-charcoal/80">{sheet.help}</p>
+          </SheetFrame>
+        ))}
     </div>
-  )
-}
-
-function MenuItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return <button onClick={onClick} className="block w-full px-4 py-3.5 text-left text-sm active:bg-base-200">{children}</button>
-}
-
-function SheetFrame({ title, full = false, onClose, children }: {
-  title?: string
-  full?: boolean
-  onClose: () => void
-  children: ReactNode
-}) {
-  return (
-    <>
-      <div className="mobile-backdrop is-open" onClick={onClose} />
-      <section className={`mobile-sheet ${full ? 'is-full' : ''}`} aria-label={title ?? 'Menu'}>
-        {title && (
-          <header className="flex items-center justify-between border-b border-weathered pl-4">
-            <h2 className="text-sm font-semibold">{title}</h2>
-            <button onClick={onClose} className="p-3" aria-label="Close"><X size={20} /></button>
-          </header>
-        )}
-        <div className={full ? 'min-h-0 flex-1 overflow-hidden' : 'py-2'}>{children}</div>
-      </section>
-    </>
   )
 }
 

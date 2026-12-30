@@ -12,9 +12,12 @@ interface ContextEditorProps {
   title: string
   /** Shown in the editor while it is empty. */
   placeholder: string
+  /** Kept, with any unsaved text, but not shown. */
+  hidden?: boolean
+  onDirtyChange?: (type: ContextEditorProps['type'], isDirty: boolean) => void
 }
 
-export function ContextEditor({ profileId, type, title, placeholder }: ContextEditorProps) {
+export function ContextEditor({ profileId, type, title, placeholder, hidden = false, onDirtyChange }: ContextEditorProps) {
   const [content, setContent] = useState('')
   const [savedSnapshot, setSavedSnapshot] = useState('')
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved'>('idle')
@@ -22,6 +25,11 @@ export function ContextEditor({ profileId, type, title, placeholder }: ContextEd
   const [forceButtonWrap, setForceButtonWrap] = useState(false)
 
   const isDirty = content !== savedSnapshot
+
+  useEffect(() => {
+    onDirtyChange?.(type, isDirty)
+    return () => onDirtyChange?.(type, false)
+  }, [onDirtyChange, type, isDirty])
 
   useEffect(() => {
     const node = headerRef.current
@@ -51,7 +59,9 @@ export function ContextEditor({ profileId, type, title, placeholder }: ContextEd
   // Load content on mount and whenever the active profile changes.
   useEffect(() => {
     if (!window.redLedger) return
-    window.redLedger.loadContext(type).then((text) => {
+    window.redLedger.loadContext(type).then((saved) => {
+      // The editor turns Windows line breaks into plain ones, which is not an edit.
+      const text = saved.replace(/\r\n?/g, '\n')
       setContent(text)
       setSavedSnapshot(text)
     }).catch(() => {
@@ -130,7 +140,7 @@ export function ContextEditor({ profileId, type, title, placeholder }: ContextEd
   }
 
   return (
-    <div className="editor-container flex-1 flex flex-col min-h-0">
+    <div className={cn('editor-container flex-1 flex-col min-h-0', hidden ? 'hidden' : 'flex')}>
       {/* Header */}
       <div ref={headerRef} className="editor-header shrink-0 flex-wrap">
         <div className={cn('flex items-center gap-2 min-w-0', forceButtonWrap ? 'basis-full' : 'flex-1')}>

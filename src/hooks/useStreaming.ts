@@ -24,16 +24,18 @@ export function useStreaming() {
     !!activeConversationId && s.turns[activeConversationId]?.phase === 'thinking'
   )
 
-  /** Starts a reply and shows the branch it is on: the prompt and the empty reply. */
-  const start = useCallback(async (request: TurnStartRequest) => {
+  /** Starts a reply and shows the branch it is on: the prompt and the empty reply. False if it could not start. */
+  const start = useCallback(async (request: TurnStartRequest): Promise<boolean> => {
     try {
       const messages = await window.redLedger.startTurn(request)
       if (useConversationStore.getState().activeConversationId === request.conversationId) {
         useConversationStore.setState({ messages })
       }
       useConversationStore.getState().touchConversation(request.conversationId)
+      return true
     } catch (err) {
       notify({ type: 'error', message: formatError(err) })
+      return false
     }
   }, [])
 
@@ -41,7 +43,9 @@ export function useStreaming() {
     // Read at call time: a New Chat draft becomes a chat just before its first send.
     const conversationId = useConversationStore.getState().activeConversationId
     if (!conversationId) return
-    await start({ conversationId, kind: 'send', content, attachments })
+    const started = await start({ conversationId, kind: 'send', content, attachments })
+    // The box was emptied when Send was pressed; what wasn't sent goes back in it.
+    if (!started) useConversationStore.getState().restoreComposer(conversationId, { input: content, attachments: attachments ?? [] })
   }, [start])
 
   /** Asks again: a new reply to this user message, kept beside the earlier ones. */

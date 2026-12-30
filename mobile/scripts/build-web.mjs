@@ -20,6 +20,10 @@ const PATCHES = [
   ['src/components/Chat/ChatPanel.tsx', 'or select one from the sidebar to get started', 'or pick one from the menu to get started'],
   // The slider and its value ("High") say enough on a narrow screen.
   ['src/components/ui/EffortSlider.tsx', '<span>Effort</span>', '{null}'],
+  // No keyboard or mouse.
+  ['src/components/Context/ContextEditor.tsx', 'title="Save (Ctrl+S)"', 'title="Save"'],
+  ['src/components/Chat/SvgViewer.tsx', "'Drag to move, click to fit the window' : 'Click to zoom in'} | Scroll to zoom | Esc to close", "'Drag to move, tap to fit the screen' : 'Tap or pinch to zoom in'}"],
+  ['src/components/Chat/SvgViewer.tsx', 'title="Close (Esc)"', 'title="Close"'],
   ['src/App.tsx', "from './components/Layout'", "from '@mobile-layout'"]
 ]
 

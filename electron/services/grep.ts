@@ -1,7 +1,8 @@
-import { resolve } from 'path'
+import { relative, resolve } from 'path'
 import { Script, createContext } from 'vm'
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'fs'
 import { resolveWorkspacePath, PathJailError } from './pathJail'
+import { wholeCharacterEnd, wholeCharacterStart } from '../lib/textCut'
 import { loadGitignoreRules, isIgnoredByGitignore, type GitignoreRule } from './gitignore'
 
 /**
@@ -27,6 +28,17 @@ export interface GrepMatch {
   column: number
   text: string
 }
+
+export interface GrepResult {
+  matches: GrepMatch[]
+  /** There may be more matches than these: the total limit was reached, or a file's own. */
+  truncated: boolean
+  /** Files with more matches than the GREP_MAX_PER_FILE shown. */
+  cappedFiles: string[]
+}
+
+/** Most matches shown from one file, so one file can't fill the results. */
+export const GREP_MAX_PER_FILE = 30
 
 export interface GrepOptions {
   pattern: string
@@ -54,8 +66,8 @@ export const DEFAULT_GREP_CONTEXT_CHARS = 200
 export function excerptAroundMatch(line: string, column: number, contextChars = DEFAULT_GREP_CONTEXT_CHARS): string {
   if (line.length <= contextChars * 2) return line
 
-  const start = Math.max(0, column - contextChars)
-  const end = Math.min(line.length, column + contextChars)
+  const start = wholeCharacterStart(line, Math.max(0, column - contextChars))
+  const end = wholeCharacterEnd(line, Math.min(line.length, column + contextChars))
   return `${start > 0 ? '...' : ''}${line.slice(start, end)}${end < line.length ? '...' : ''}`
 }
 
@@ -203,7 +215,7 @@ export function buildGlobMatcher(glob: string): (relativePath: string) => boolea
 }
 
 /** Searches the files of a workspace (or a folder in it) for a pattern. */
-export function grepWorkspace(workspaceRoot: string, options: GrepOptions): GrepMatch[] {
+export function grepWorkspace(workspaceRoot: string, options: GrepOptions): GrepResult {
   const targetDir = options.path
     ? resolveWorkspacePath(workspaceRoot, options.path)
     : workspaceRoot
@@ -219,23 +231,24 @@ export function grepWorkspace(workspaceRoot: string, options: GrepOptions): Grep
   const globMatcher = options.glob ? buildGlobMatcher(options.glob) : null
   const maxResults = Math.max(1, Math.min(options.maxResults ?? 200, 1000))
   const contextChars = Math.max(20, Math.min(options.contextChars ?? DEFAULT_GREP_CONTEXT_CHARS, 1000))
-  const matches: GrepMatch[] = []
+  const result: GrepResult = { matches: [], truncated: false, cappedFiles: [] }
 
-  walkForGrep(targetDir, workspaceRoot, matches, maxResults, scanner, globMatcher, contextChars, loadGitignoreRules(workspaceRoot))
-  return matches
+  walkForGrep(targetDir, workspaceRoot, result, maxResults, scanner, globMatcher, contextChars, loadGitignoreRules(workspaceRoot))
+  if (result.matches.length >= maxResults || result.cappedFiles.length > 0) result.truncated = true
+  return result
 }
 
 function walkForGrep(
   dirPath: string,
   rootPath: string,
-  matches: GrepMatch[],
+  result: GrepResult,
   maxResults: number,
   scanner: LineScanner,
   globMatcher: ((relativePath: string) => boolean) | null,
   contextChars: number,
   gitignoreRules: GitignoreRule[]
 ): void {
-  if (matches.length >= maxResults) return
+  if (result.matches.length >= maxResults) return
 
   let entries
   try {
@@ -245,7 +258,7 @@ function walkForGrep(
   }
 
   for (const entry of entries) {
-    if (matches.length >= maxResults) return
+    if (result.matches.length >= maxResults) return
     if (entry.name.startsWith('.') || ALWAYS_SKIPPED.has(entry.name)) continue
 
     const fullPath = resolve(dirPath, entry.name)
@@ -257,22 +270,20 @@ function walkForGrep(
       continue
     }
 
-    const relativePath = fullPath
-      .slice(rootPath.length + 1)
-      .replace(/\\/g, '/')
+    const relativePath = relative(rootPath, fullPath).replace(/\\/g, '/')
 
     const isDir = entry.isDirectory()
 
     if (isIgnoredByGitignore(relativePath, isDir, gitignoreRules)) continue
 
     if (isDir) {
-      walkForGrep(fullPath, rootPath, matches, maxResults, scanner, globMatcher, contextChars, gitignoreRules)
+      walkForGrep(fullPath, rootPath, result, maxResults, scanner, globMatcher, contextChars, gitignoreRules)
       continue
     }
 
     if (globMatcher && !globMatcher(relativePath)) continue
 
-    grepOneFile(fullPath, relativePath, scanner, matches, maxResults, contextChars)
+    grepOneFile(fullPath, relativePath, scanner, result, maxResults, contextChars)
   }
 }
 
@@ -280,7 +291,7 @@ function grepOneFile(
   fullPath: string,
   relativePath: string,
   scanner: LineScanner,
-  matches: GrepMatch[],
+  result: GrepResult,
   maxResults: number,
   contextChars: number
 ): void {
@@ -306,10 +317,13 @@ function grepOneFile(
 
   const text = raw.toString('utf-8')
   const lines = text.split(/\r?\n/)
-  const perFileCap = 30
+  const room = maxResults - result.matches.length
 
-  for (const [lineIndex, column] of scanner(lines, Math.min(perFileCap, maxResults - matches.length))) {
-    matches.push({
+  // One more than is shown tells whether there are more.
+  const found = scanner(lines, Math.min(GREP_MAX_PER_FILE + 1, room))
+  if (found.length > GREP_MAX_PER_FILE) result.cappedFiles.push(relativePath)
+  for (const [lineIndex, column] of found.slice(0, GREP_MAX_PER_FILE)) {
+    result.matches.push({
       path: relativePath,
       line: lineIndex + 1,
       column: column + 1,

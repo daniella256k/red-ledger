@@ -15,13 +15,15 @@ import { AttachmentError } from '../services/AttachmentService'
  * Runs background tasks off the main thread. The app installs a runner per
  * lane at startup (main.ts); until then, and in tests, tasks run inline.
  *
- * Two lanes, each started on first use, so a slow PDF never holds up a
+ * The lanes, each started on first use, so a slow PDF never holds up a
  * search from another chat:
  * - search: workspace searches, in a worker thread.
  * - documents: PDF, Word and spreadsheet text and large-file paging, in a
  *   separate process. pdf.js crashes the whole app when a worker thread it
  *   ran in is stopped; stopping a process is always safe, and a parser that
  *   crashes on a bad file only takes its own process down.
+ * - pages: fetched web pages, in a worker thread with a memory cap. A large
+ *   or badly nested page can take minutes or overflow the stack.
  * - math: the calculate tool, in a worker thread of its own with a short
  *   time limit and a memory cap, so a runaway calculation never restarts a
  *   search.
@@ -34,7 +36,7 @@ import { AttachmentError } from '../services/AttachmentService'
  * since there is no telling which task brought it down.
  */
 
-export type Lane = 'search' | 'documents' | 'math'
+export type Lane = 'search' | 'documents' | 'pages' | 'math'
 
 /** A started task runner (thread or process): where tasks are sent and results come back. */
 export interface TaskChannel {
@@ -53,6 +55,8 @@ const LANE_BY_TASK: Record<BackgroundTaskName, Lane> = {
   extractDocument: 'documents',
   parseAttachments: 'documents',
   sliceTextFile: 'documents',
+  extractPdf: 'documents',
+  extractWebPage: 'pages',
   calculate: 'math'
 }
 
@@ -62,6 +66,8 @@ const TASK_TIME_LIMIT_MS: Record<BackgroundTaskName, number> = {
   extractDocument: 180_000,
   parseAttachments: 180_000,
   sliceTextFile: 180_000,
+  extractPdf: 180_000,
+  extractWebPage: 60_000,
   calculate: 10_000
 }
 

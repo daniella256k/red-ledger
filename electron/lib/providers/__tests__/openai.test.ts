@@ -21,7 +21,7 @@ async function stream(provider: OpenAIProvider, events: unknown[], options: Part
       ...options,
       onChunk: (chunk) => {
         chunks.push(chunk)
-        if (chunk.type === 'done') resolve()
+        if (chunk.type === 'done' || chunk.type === 'error') resolve()
       }
     })
   })
@@ -344,6 +344,104 @@ describe('prompt caching', () => {
       const silent = await stream(new OpenAIProvider('key', 'http://localhost:8080/v1'), [STOP, USAGE({ prompt_tokens: 900, completion_tokens: 5, cost })])
       const usage = silent.chunks.find((c) => c.type === 'usage')
       expect(usage && 'usage' in usage ? usage.usage : null).not.toHaveProperty('cost')
+    }
+  })
+})
+
+describe('failures partway through a reply', () => {
+  const provider = () => new OpenAIProvider('key', 'https://api.example/v1')
+  const partial = { choices: [{ delta: { content: 'The answer is' }, finish_reason: null }] }
+
+  it.each([
+    ['OpenRouter', { error: { code: 502, message: 'Provider disconnected' }, choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }] }, 'API error (502): Provider disconnected'],
+    ['an event with no choices', { error: { code: 429, message: 'Rate limit exceeded' } }, 'API error (429): Rate limit exceeded'],
+    ['an error as text', { error: 'out of memory' }, 'API error: out of memory'],
+    ['an error object', { object: 'error', message: 'bad template' }, 'API error: bad template'],
+    ['only a finish reason', { choices: [{ delta: {}, finish_reason: 'error' }] }, 'API error: The server stopped the reply without saying why.']
+  ])('reports the error (%s) and stops there', async (_name, event, message) => {
+    const { chunks } = await stream(provider(), [partial, event, STOP])
+
+    expect(chunks).toEqual([{ type: 'text', content: 'The answer is' }, { type: 'error', error: message }])
+  })
+
+  it('ignores an empty error field', async () => {
+    const { chunks } = await stream(provider(), [{ ...STOP, error: null }])
+    expect(chunks).toEqual([{ type: 'text', content: 'Hi' }, { type: 'done' }])
+  })
+
+  it('reads a last event that comes without a line break', async () => {
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: Readable.from([`data: ${JSON.stringify(partial)}\n\n`, `data: ${JSON.stringify(STOP)}`]) })
+    const chunks: ProviderChunk[] = []
+    await new Promise<void>((resolve) => {
+      provider().sendStreaming({
+        messages: [], model: 'm', tools: [],
+        onChunk: (chunk) => { chunks.push(chunk); if (chunk.type === 'done') resolve() }
+      })
+    })
+    expect(chunks.flatMap((chunk) => (chunk.type === 'text' ? [chunk.content] : []))).toEqual(['The answer is', 'Hi'])
+  })
+})
+
+describe('tool calls from less careful servers', () => {
+  const call = (id: string | undefined, args: string, index?: number) => ({ ...(index === undefined ? {} : { index }), ...(id ? { id } : {}), function: { name: 'list_files', arguments: args } })
+  const callsFrom = async (...events: unknown[]) => {
+    const { chunks } = await stream(new OpenAIProvider('key', 'https://api.example/v1'), events)
+    return chunks.flatMap((chunk) => chunk.type === 'tool_call' && chunk.toolCall ? [chunk.toolCall.arguments] : [])
+  }
+
+  it('keeps parallel calls apart when they have no index', async () => {
+    const both = [{ path: 'x' }, { path: 'y' }]
+    expect(await callsFrom({ choices: [{ delta: { tool_calls: [call('a', '{"path":"x"}'), call('b', '{"path":"y"}')] } }] })).toEqual(both)
+    vi.restoreAllMocks()
+    expect(await callsFrom({ choices: [{ delta: { tool_calls: [call(undefined, '{"path":"x"}'), call(undefined, '{"path":"y"}')] } }] })).toEqual(both)
+    vi.restoreAllMocks()
+    expect(await callsFrom(
+      { choices: [{ delta: { tool_calls: [call('a', '{"path":')] } }] },
+      { choices: [{ delta: { tool_calls: [{ function: { arguments: '"x"}' } }] } }] },
+      { choices: [{ delta: { tool_calls: [call('b', '{"path":"y"}')] } }] }
+    )).toEqual(both)
+  })
+
+  it('reads empty arguments as none', async () => {
+    expect(await callsFrom({ choices: [{ delta: { tool_calls: [call('a', '', 0)] } }] })).toEqual([{}])
+  })
+})
+
+describe('rate limits', () => {
+  const limited = (retryAfter: string) => Object.assign(new Error('Request failed with status code 429'), {
+    isAxiosError: true,
+    response: { status: 429, headers: { 'retry-after': retryAfter }, data: '{"error":{"message":"Daily limit reached"}}' }
+  })
+  const send = () => {
+    const chunks: ProviderChunk[] = []
+    const ended = new Promise<void>((resolve) => {
+      new OpenAIProvider('key', 'https://api.example/v1').sendStreaming({
+        messages: [], model: 'm', tools: [],
+        onChunk: (chunk) => { chunks.push(chunk); if (chunk.type === 'done' || chunk.type === 'error') resolve() }
+      })
+    })
+    return { chunks, ended }
+  }
+
+  it('fails at once when asked to wait for hours', async () => {
+    const post = vi.spyOn(axios, 'post').mockRejectedValue(limited('86400'))
+    const { chunks, ended } = send()
+    await ended
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(chunks).toEqual([{ type: 'error', error: 'API error (429): Daily limit reached. The server asked to wait 24 hours before trying again.' }])
+  })
+
+  it('says so while it waits', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(axios, 'post').mockRejectedValueOnce(limited('20')).mockResolvedValue(sse(STOP))
+      const { chunks, ended } = send()
+      await vi.advanceTimersByTimeAsync(20_000)
+      await ended
+      expect(chunks[0]).toEqual({ type: 'notice', content: 'Too many requests for now. Trying again in 20 seconds.' })
+      expect(chunks).toContainEqual({ type: 'text', content: 'Hi' })
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

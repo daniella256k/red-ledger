@@ -3,6 +3,7 @@ import axios from 'axios'
 import { lookup } from 'node:dns/promises'
 import { SearchService, SearchError, sliceDocument } from '../SearchService'
 import { extractPdfTextFromBuffer } from '../PdfAttachmentService'
+import { backgroundTasks } from '../../workers/backgroundTasks'
 
 vi.mock('axios', () => ({
   default: {
@@ -15,7 +16,8 @@ vi.mock('node:dns/promises', () => ({
   lookup: vi.fn()
 }))
 
-vi.mock('../PdfAttachmentService', () => ({
+vi.mock('../PdfAttachmentService', async (original) => ({
+  ...(await original<typeof import('../PdfAttachmentService')>()),
   extractPdfTextFromBuffer: vi.fn()
 }))
 
@@ -41,6 +43,30 @@ describe('SearchService.fetchUrl', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockedLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never)
+  })
+
+  it.each([
+    ['no body tag', '<!doctype html><html lang="en"><head><title>Minutes</title></head><p>See <a href="/b">the vote</a></p></html>'],
+    ['no optional tags', '<!doctype html><meta charset="utf-8"><title>Minutes</title><h1>Hi</h1><p>See <a href="/b">the vote</a></p>'],
+    ['a header element but no head', '<title>Minutes</title><header>Top</header><p>See <a href="/b">the vote</a></p>']
+  ])('reads a page with %s', async (_name, html) => {
+    mockedAxios.get.mockResolvedValueOnce(htmlResponse(html))
+    const result = await new SearchService(() => ({} as never)).fetchUrl('https://example.org/minutes')
+    expect(result.title).toBe('Minutes')
+    expect(result.content).toContain('See [the vote](https://example.org/b)')
+    expect(result.content).not.toContain('Minutes')
+  })
+
+  it('says so when a page is too much to read', async () => {
+    mockedAxios.get.mockResolvedValueOnce(htmlResponse('<div>deep</div>'))
+    const read = vi.spyOn(backgroundTasks, 'extractWebPage').mockImplementation(() => { throw new RangeError('Maximum call stack size exceeded') })
+    try {
+      const err = await fetchError(new SearchService(() => ({} as never)), 'https://example.org/deep')
+      expect(err.code).toBe('EXTRACTION_FAILED')
+      expect(err.message).toContain('too large or too deeply nested')
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it('returns the main content as Markdown with absolute links, without the site navigation', async () => {

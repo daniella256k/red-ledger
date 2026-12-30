@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { useUIStore, useSettingsStore, useConversationStore } from '@/store'
 import { FileTree } from '../FileTree/FileTree'
@@ -7,9 +7,11 @@ import type { FileNode } from '@/types'
 
 interface WorkspaceTreeProps {
   compactOpenFolderButton?: boolean
+  /** Shown under Open Folder while a workspace is open. */
+  actions?: ReactNode
 }
 
-export function WorkspaceTree({ compactOpenFolderButton = false }: WorkspaceTreeProps) {
+export function WorkspaceTree({ compactOpenFolderButton = false, actions }: WorkspaceTreeProps) {
   const workspacePath = useUIStore((s) => s.workspacePath)
   const setWorkspacePath = useUIStore((s) => s.setWorkspacePath)
   const setSelectedFilePath = useUIStore((s) => s.setSelectedFilePath)
@@ -74,6 +76,8 @@ export function WorkspaceTree({ compactOpenFolderButton = false }: WorkspaceTree
             {!compactOpenFolderButton && 'Open Folder'}
           </button>
         </div>
+
+        {workspacePath && actions}
 
         {workspacePath && (
           <div className="text-[11px] text-soft-charcoal/40 truncate px-0.5" title={workspacePath}>

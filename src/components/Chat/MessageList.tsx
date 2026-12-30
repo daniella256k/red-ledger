@@ -210,6 +210,7 @@ export function MessageList({
     <div
       ref={scrollContainerRef}
       onScroll={handleScroll}
+      data-chat-scroll
       className="h-full overflow-y-auto px-4 py-4"
     >
       <div ref={contentRef} className="space-y-4">

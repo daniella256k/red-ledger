@@ -36,6 +36,18 @@ describe('decodeText', () => {
   })
 })
 
+describe('an empty image', () => {
+  it('is refused, since a model rejects the whole message for it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rl-empty-image-'))
+    try {
+      writeFileSync(join(dir, 'empty.png'), '')
+      expect(await parseAttachmentPaths([join(dir, 'empty.png')])).toEqual({ attachments: [], failed: ['empty.png (empty file)'] })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('parseAttachmentPaths', () => {
   let dir: string
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { join, parse } from 'path'
 import { tmpdir } from 'os'
 import { WorkspaceService, type DialogAdapter } from '../WorkspaceService'
 import type { Settings } from '../../../src/types'
@@ -304,6 +304,20 @@ describe('WorkspaceService.grepFiles', () => {
     expect(Date.now() - started).toBeLessThan(2_000)
   })
 
+  it('says when a file has more matches than the 30 shown', async () => {
+    const service = new WorkspaceService(() => BASE_SETTINGS)
+    service.setWorkspacePath(workspaceRoot)
+    writeFileSync(join(workspaceRoot, 'exact.txt'), 'needle\n'.repeat(30))
+    expect(await service.searchFiles({ pattern: 'needle' })).toMatchObject({ truncated: false, cappedFiles: [] })
+
+    writeFileSync(join(workspaceRoot, 'many.txt'), 'needle\n'.repeat(31))
+    const result = await service.searchFiles({ pattern: 'needle' })
+    expect(result).toMatchObject({ truncated: true, cappedFiles: ['many.txt'] })
+    expect(result.matches).toHaveLength(60)
+
+    expect(await service.searchFiles({ pattern: 'needle', maxResults: 5 })).toMatchObject({ truncated: true, cappedFiles: [] })
+  })
+
   it('asks before searching in strict mode', async () => {
     const service = new WorkspaceService(() => ({ ...BASE_SETTINGS, strictMode: true }))
     service.setWorkspacePath(workspaceRoot)
@@ -402,6 +416,51 @@ describe('WorkspaceService reading and listing limits', () => {
 
   it('searches in the background with the same results as the direct search', async () => {
     writeFileSync(join(workspaceRoot, 'a.md'), 'alpha\nbeta needle\n')
-    expect(await service.searchFiles({ pattern: 'needle' })).toEqual(service.grepFiles({ pattern: 'needle' }))
+    expect((await service.searchFiles({ pattern: 'needle' })).matches).toEqual(service.grepFiles({ pattern: 'needle' }))
+  })
+})
+
+describe('WorkspaceService on a drive root', () => {
+  it('lists and resolves paths with their first letter', () => {
+    const service = new WorkspaceService(() => BASE_SETTINGS)
+    const root = parse(tmpdir()).root
+    service.setWorkspacePath(root)
+
+    const { nodes } = service.listFileTree(undefined, { maxEntries: 5 })
+    expect(nodes.length).toBeGreaterThan(0)
+    for (const node of nodes) {
+      expect(node.path).toBe(node.name)
+      expect(service.resolveExistingPath(node.path)).toBe(join(root, node.name))
+    }
+  })
+})
+
+describe('WorkspaceService appending to files that are not UTF-8', () => {
+  let workspaceRoot: string
+  let service: WorkspaceService
+
+  beforeEach(() => {
+    workspaceRoot = mkdtempSync(join(tmpdir(), 'red-ledger-append-'))
+    service = new WorkspaceService(() => BASE_SETTINGS)
+    service.setWorkspacePath(workspaceRoot)
+  })
+  afterEach(() => rmSync(workspaceRoot, { recursive: true, force: true }))
+
+  it.each([
+    ['UTF-16', Buffer.from('\uFEFFhello', 'utf16le')],
+    ['binary', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3])]
+  ])('refuses %s and leaves the file alone', async (_name, bytes) => {
+    writeFileSync(join(workspaceRoot, 'a.dat'), bytes)
+    await expect(service.writeFile(null, 'a.dat', 'more', true)).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE' })
+    expect(readFileSync(join(workspaceRoot, 'a.dat'))).toEqual(bytes)
+  })
+
+  it('appends to UTF-8 text, empty files included', async () => {
+    writeFileSync(join(workspaceRoot, 'a.txt'), '\uFEFFcafé ')
+    writeFileSync(join(workspaceRoot, 'empty.txt'), '')
+    await service.writeFile(null, 'a.txt', 'é', true)
+    await service.writeFile(null, 'empty.txt', 'x', true)
+    expect(readFileSync(join(workspaceRoot, 'a.txt'), 'utf-8')).toBe('\uFEFFcafé é')
+    expect(readFileSync(join(workspaceRoot, 'empty.txt'), 'utf-8')).toBe('x')
   })
 })

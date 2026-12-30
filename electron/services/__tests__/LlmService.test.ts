@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LlmService, MAX_PARALLEL_TOOL_CALLS, MAX_TOOL_CALLS, runWithinLimits, type ToolExecutor, addCacheUsage, addRequestCost, addToolCost, emptyReplyCost, hasReportedCost, buildPastReplyMessages, needsReasoningReplay, buildToolCallBudgetNotice, estimateUsage, fitToolResultsToContext, formatMessageTime, dropOldestToFit, titlePromptText, TITLE_PROMPT_MAX_CHARS } from '../LlmService'
 import { parseStoredToolCalls } from '../../../src/lib/storedToolCalls'
 import { sanitizeSettings } from '../SettingsService'
-import { BaseLLMProvider, readContextLength, reportedUsageChunk } from '../../lib/providers/base'
+import { BaseLLMProvider, CONTEXT_FULL_NOTICE, TRUNCATED_REPLY_NOTICE, readContextLength, reportedUsageChunk } from '../../lib/providers/base'
 import type { LLMMessage, ProviderSendOptions } from '../../lib/providers/base'
 import { registerProvider } from '../../lib/providers/registry'
 import { registerTool } from '../../lib/tools/registry'
@@ -1048,6 +1048,32 @@ describe('LlmService compaction', () => {
     expect(last.content).toContain('Write a summary of this conversation')
     // The earlier summary is part of what gets summarized again.
     expect(sent[0].messages[0].content).toContain('SUMMARY OF EARLIER')
+  })
+
+  it.each([TRUNCATED_REPLY_NOTICE, CONTEXT_FULL_NOTICE])('refuses a summary that was cut off (%s)', async (notice) => {
+    const maxTokens: Array<number | undefined> = []
+    class CutOffProvider extends BaseLLMProvider {
+      sendStreaming(options: ProviderSendOptions) {
+        maxTokens.push(options.maxTokens)
+        queueMicrotask(() => {
+          options.onChunk({ type: 'text', content: 'Half a summ' })
+          options.onChunk({ type: 'notice', content: notice })
+          options.onChunk({ type: 'done' })
+        })
+        return { abort: () => {} }
+      }
+      async listModels() { return [] }
+    }
+    registerProvider({ name: 'openai', displayName: 'Cut off', defaultBaseUrl: '', factory: () => new CutOffProvider('', '') })
+    const settings = { ...sanitizeSettings(undefined), maxTokensEnabled: true, maxTokens: 256 }
+    const service = new LlmService({ getSettings: () => settings, getSystemPrompt: () => 'system' })
+
+    await expect(service.compactConversation(
+      { conversationId: 'c1', model: 'm', provider: 'openai', messages: chat },
+      'compact-cut-off'
+    )).rejects.toThrow(/cut off/)
+    // The user's Max Tokens is for replies.
+    expect(maxTokens).toEqual([undefined])
   })
 
   it('refuses an empty summary', async () => {

@@ -58,7 +58,7 @@ function useFakeRunners(options: { hang?: boolean } = {}) {
     channel.hang = options.hang === true
     return channel
   }
-  useBackgroundRunners({ search: make('search'), documents: make('documents') })
+  useBackgroundRunners({ search: make('search'), documents: make('documents'), pages: make('pages') })
 }
 
 function workspace(files: Record<string, string>): string {
@@ -78,7 +78,7 @@ afterEach(() => {
 describe('background tasks', () => {
   it('run inline when no runner is installed', async () => {
     const root = workspace({ 'a.txt': 'needle here' })
-    const matches = await runInBackground('grep', { workspaceRoot: root, options: { pattern: 'needle' } })
+    const { matches } = await runInBackground('grep', { workspaceRoot: root, options: { pattern: 'needle' } })
     expect(matches.map((m) => m.path)).toEqual(['a.txt'])
   })
 
@@ -86,7 +86,7 @@ describe('background tasks', () => {
     useFakeRunners()
     const root = workspace({ 'a.txt': 'needle here', 'b.txt': 'line 1\nline 2\n' })
 
-    const [matches, page] = await Promise.all([
+    const [{ matches }, page] = await Promise.all([
       runInBackground('grep', { workspaceRoot: root, options: { pattern: 'needle' } }),
       runInBackground('sliceTextFile', { filePath: join(root, 'b.txt'), options: { offset: 2 } })
     ])
@@ -95,6 +95,13 @@ describe('background tasks', () => {
     expect(matches).toHaveLength(1)
     expect(page.content).toBe('2 | line 2')
     expect(FakeChannel.started.map((c) => c.lane)).toEqual(['search', 'documents'])
+  })
+
+  it('read web pages and PDFs in lanes of their own, away from searches', async () => {
+    useFakeRunners({ hang: true })
+    void runInBackground('extractWebPage', { html: '<p>x</p>', url: 'https://example.com/' }).catch(() => {})
+    void runInBackground('extractPdf', { data: new Uint8Array() }).catch(() => {})
+    expect(FakeChannel.started.map((c) => c.lane)).toEqual(['pages', 'documents'])
   })
 
   it('keep the error classes callers check', async () => {

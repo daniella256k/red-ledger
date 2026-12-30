@@ -26,6 +26,36 @@ import type { ReasoningEffort, StreamChunk, ToolCall } from '../../../src/types'
 const MAX_429_RETRIES = 3
 const BASE_RETRY_DELAY_MS = 1000
 const MAX_RETRY_DELAY_MS = 30_000
+/** A server that asks for a longer wait than this (a used-up daily limit, say) fails the reply instead. */
+const MAX_RETRY_AFTER_MS = 60_000
+/** Waits this long and up are mentioned in the chat. */
+const RETRY_NOTICE_MS = 5_000
+
+function formatWait(ms: number): string {
+  const seconds = Math.ceil(ms / 1000)
+  if (seconds < 120) return `${seconds} seconds`
+  const minutes = Math.ceil(seconds / 60)
+  return minutes < 120 ? `${minutes} minutes` : `${Math.ceil(minutes / 60)} hours`
+}
+
+/**
+ * The error in a streamed event, or null. Once a reply has started, the
+ * status is already 200, so a server that fails partway says so in an event:
+ * OpenRouter sends `error` with finish_reason "error".
+ */
+function streamedError(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null
+  const { error, object, message, choices } = data as Record<string, unknown>
+  if (error) {
+    const details = typeof error === 'object' ? error as Record<string, unknown> : { message: error }
+    const code = typeof details.code === 'number' || typeof details.code === 'string' ? ` (${details.code})` : ''
+    const text = typeof details.message === 'string' && details.message ? details.message : 'The server stopped the reply without saying why.'
+    return `API error${code}: ${text}`
+  }
+  if (object === 'error' && typeof message === 'string') return `API error: ${message}`
+  const finishReason = Array.isArray(choices) ? (choices[0] as { finish_reason?: unknown } | undefined)?.finish_reason : undefined
+  return finishReason === 'error' ? 'API error: The server stopped the reply without saying why.' : null
+}
 
 function extractThinkingText(value: unknown): string {
   if (typeof value === 'string') {
@@ -458,7 +488,17 @@ export class OpenAIProvider extends BaseLLMProvider {
               'retry-after'
             )
             const retryDelayMs = parseRetryAfterMs(retryAfterHeader) ?? computeBackoffMs(attempt)
+            if (retryDelayMs > MAX_RETRY_AFTER_MS) {
+              const reason = (await apiErrorMessage(err))?.trim().replace(/([^.!?])$/, '$1.')
+              throw new Error(
+                `API error (429): ${reason || 'Too many requests.'} The server asked to wait ${formatWait(retryDelayMs)} before trying again.`,
+                { cause: err }
+              )
+            }
             log.warn('provider', 'Rate limited (429), retrying', { host: logHost(this.baseUrl), model, attempt: attempt + 1, delayMs: retryDelayMs })
+            if (retryDelayMs >= RETRY_NOTICE_MS) {
+              onChunk({ type: 'notice', content: `Too many requests for now. Trying again in ${formatWait(retryDelayMs)}.` })
+            }
             await sleep(retryDelayMs, controller.signal)
             continue
           }
@@ -558,6 +598,118 @@ export class OpenAIProvider extends BaseLLMProvider {
       onChunk({ type: 'done' })
     }
 
+    /**
+     * Which pending call a delta belongs to. The index says; servers that
+     * leave it out are matched by id, or by position when they send several
+     * calls at once.
+     */
+    const toolCallSlot = (tc: { index?: unknown; id?: unknown }, position: number, count: number): number => {
+      if (typeof tc.index === 'number') return tc.index
+      const slots = [...pendingToolCalls.keys()]
+      const unused = slots.length === 0 ? 0 : Math.max(...slots) + 1
+      if (tc.id) return slots.find((slot) => pendingToolCalls.get(slot)!.id === tc.id) ?? unused
+      return (count > 1 ? slots[position] : slots.at(-1)) ?? unused
+    }
+
+    /** Handles one line of the stream. Returns 'done' at its end, or the error it reports. */
+    const readLine = (line: string): 'done' | { error: string } | null => {
+      const trimmed = line.trim()
+
+      if (!trimmed || trimmed.startsWith(':')) return null // SSE comment or empty
+      // SSE allows "data:" with or without a space after the colon.
+      if (!trimmed.startsWith('data:')) return null
+      const payload = trimmed.slice(5).trimStart()
+      if (payload === '[DONE]') return 'done'
+
+      try {
+        const data = JSON.parse(payload)
+
+        // With include_usage the last chunk carries usage and an empty choices array.
+        if (data.usage) {
+          // Prompt cache counts: OpenAI and OpenRouter use prompt_tokens_details;
+          // DeepSeek's own API reports prompt_cache_hit_tokens.
+          const details = data.usage.prompt_tokens_details
+          const usageChunk = reportedUsageChunk(data.usage.prompt_tokens, data.usage.completion_tokens, {
+            cachedTokens: details?.cached_tokens ?? data.usage.prompt_cache_hit_tokens,
+            cacheWriteTokens: details?.cache_write_tokens,
+            // OpenRouter (and servers that copy it) report each request's cost in US dollars.
+            cost: data.usage.cost
+          })
+          if (usageChunk) onChunk(usageChunk)
+        }
+
+        const error = streamedError(data)
+        if (error) return { error }
+
+        const choice = data.choices?.[0]
+        if (!choice) return null
+
+        const delta = choice.delta
+        reasoning.add(delta)
+
+        const thinking = extractThinkingDelta(delta)
+        if (thinking) {
+          onChunk({ type: 'thinking', content: thinking })
+        }
+
+        // Text content
+        if (delta?.content) {
+          onChunk({ type: 'text', content: delta.content })
+        }
+
+        // Tool call deltas
+        if (delta?.tool_calls) {
+          for (const [position, tc] of delta.tool_calls.entries()) {
+            const idx = toolCallSlot(tc, position, delta.tool_calls.length)
+
+            if (!pendingToolCalls.has(idx)) {
+              // First delta for this tool call — has the id and function name.
+              // Servers that send no id get a random one: an index would repeat
+              // every round, and calls are matched to their results by id.
+              pendingToolCalls.set(idx, {
+                id: tc.id || `call_${randomUUID()}`,
+                name: tc.function?.name || '',
+                arguments: tc.function?.arguments || ''
+              })
+            } else {
+              // Subsequent delta — accumulate arguments
+              const existing = pendingToolCalls.get(idx)!
+              if (tc.function?.arguments) {
+                existing.arguments += tc.function.arguments
+              }
+              if (tc.function?.name) {
+                existing.name = tc.function.name
+              }
+            }
+          }
+        }
+
+        // Check finish reason
+        if (choice.finish_reason === 'tool_calls' && pendingToolCalls.size > 0) {
+          this._flushToolCalls(pendingToolCalls, onChunk)
+        }
+        if (choice.finish_reason === 'length') {
+          truncated = true
+        }
+      } catch {
+        // Skip malformed SSE lines — this is common during streaming
+      }
+      return null
+    }
+
+    /** Handles a line, and ends the reply when it says so. */
+    const endsReply = (line: string): boolean => {
+      const end = readLine(line)
+      if (!end) return false
+      if (end === 'done') {
+        finish()
+      } else {
+        log.error('provider', 'The server reported an error partway through a reply', { host: logHost(this.baseUrl), model, apiError: end.error })
+        onChunk({ type: 'error', error: end.error })
+      }
+      return true
+    }
+
     for await (const chunk of stream) {
       if (controller.signal.aborted) break
 
@@ -569,90 +721,12 @@ export class OpenAIProvider extends BaseLLMProvider {
       buffer = lines.pop() || ''
 
       for (const line of lines) {
-        const trimmed = line.trim()
-
-        if (!trimmed || trimmed.startsWith(':')) continue // SSE comment or empty
-        // SSE allows "data:" with or without a space after the colon.
-        if (!trimmed.startsWith('data:')) continue
-        const payload = trimmed.slice(5).trimStart()
-        if (payload === '[DONE]') {
-          finish()
-          return
-        }
-
-        try {
-          const data = JSON.parse(payload)
-
-          // With include_usage the last chunk carries usage and an empty choices array.
-          if (data.usage) {
-            // Prompt cache counts: OpenAI and OpenRouter use prompt_tokens_details;
-            // DeepSeek's own API reports prompt_cache_hit_tokens.
-            const details = data.usage.prompt_tokens_details
-            const usageChunk = reportedUsageChunk(data.usage.prompt_tokens, data.usage.completion_tokens, {
-              cachedTokens: details?.cached_tokens ?? data.usage.prompt_cache_hit_tokens,
-              cacheWriteTokens: details?.cache_write_tokens,
-              // OpenRouter (and servers that copy it) report each request's cost in US dollars.
-              cost: data.usage.cost
-            })
-            if (usageChunk) onChunk(usageChunk)
-          }
-
-          const choice = data.choices?.[0]
-          if (!choice) continue
-
-          const delta = choice.delta
-          reasoning.add(delta)
-
-          const thinking = extractThinkingDelta(delta)
-          if (thinking) {
-            onChunk({ type: 'thinking', content: thinking })
-          }
-
-          // Text content
-          if (delta?.content) {
-            onChunk({ type: 'text', content: delta.content })
-          }
-
-          // Tool call deltas
-          if (delta?.tool_calls) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index ?? 0
-
-              if (!pendingToolCalls.has(idx)) {
-                // First delta for this tool call — has the id and function name.
-                // Servers that send no id get a random one: an index would repeat
-                // every round, and calls are matched to their results by id.
-                pendingToolCalls.set(idx, {
-                  id: tc.id || `call_${randomUUID()}`,
-                  name: tc.function?.name || '',
-                  arguments: tc.function?.arguments || ''
-                })
-              } else {
-                // Subsequent delta — accumulate arguments
-                const existing = pendingToolCalls.get(idx)!
-                if (tc.function?.arguments) {
-                  existing.arguments += tc.function.arguments
-                }
-                if (tc.function?.name) {
-                  existing.name = tc.function.name
-                }
-              }
-            }
-          }
-
-          // Check finish reason
-          if (choice.finish_reason === 'tool_calls' && pendingToolCalls.size > 0) {
-            this._flushToolCalls(pendingToolCalls, onChunk)
-          }
-          if (choice.finish_reason === 'length') {
-            truncated = true
-          }
-
-        } catch {
-          // Skip malformed SSE lines — this is common during streaming
-        }
+        if (endsReply(line)) return
       }
     }
+
+    // The last line may come without a line break.
+    if (!controller.signal.aborted && endsReply(buffer + decoder.decode())) return
 
     // If we exited the loop without a [DONE], finish cleanly.
     if (controller.signal.aborted) {
@@ -674,7 +748,8 @@ export class OpenAIProvider extends BaseLLMProvider {
     for (const [, tc] of pending) {
       let parsedArgs: Record<string, unknown>
       try {
-        parsedArgs = JSON.parse(tc.arguments)
+        // Some servers send nothing at all for a tool called without arguments.
+        parsedArgs = tc.arguments.trim() === '' ? {} : JSON.parse(tc.arguments)
       } catch {
         // If arguments don't parse, pass them as-is in a wrapper
         parsedArgs = { _raw: tc.arguments }

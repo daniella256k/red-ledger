@@ -29,7 +29,7 @@ export function ContextMeter({ usage }: { usage: ContextUsage }) {
   const tooltip = buildTooltip(usage, ratio)
 
   return (
-    <div className="shrink-0 py-1.5 cursor-default" title={tooltip} aria-label={tooltip} role="img">
+    <div className="shrink-0 py-1.5 cursor-default" title={tooltip} aria-label={tooltip} role="img" data-help>
       <div className="h-1 w-16 rounded-full bg-weathered/60 overflow-hidden">
         {ratio !== null && (
           <div

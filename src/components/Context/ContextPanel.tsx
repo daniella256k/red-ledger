@@ -14,7 +14,22 @@ const HIDE_PROFILE_LABEL_BREAKPOINT = 340
 const COMPACT_PROFILE_SELECT_BREAKPOINT = 310
 const EXTRA_COMPACT_PROFILE_SELECT_BREAKPOINT = 275
 
-export function ContextPanel() {
+type ContextType = (typeof CONTEXT_TYPES)[number]['type']
+
+interface ContextPanelProps {
+  /** Tabs with one editor on screen, for where three would be too small. */
+  oneAtATime?: boolean
+}
+
+export function ContextPanel({ oneAtATime = false }: ContextPanelProps = {}) {
+  const [shownType, setShownType] = useState<ContextType>('system')
+  const [unsavedTypes, setUnsavedTypes] = useState<ContextType[]>([])
+  const handleDirtyChange = useCallback((type: ContextType, isDirty: boolean) => {
+    setUnsavedTypes((current) => {
+      if (current.includes(type) === isDirty) return current
+      return isDirty ? [...current, type] : current.filter((item) => item !== type)
+    })
+  }, [])
   const profiles = useContextProfileStore((s) => s.profiles)
   const activeProfileId = useContextProfileStore((s) => s.activeProfileId)
   const applyProfileState = useContextProfileStore((s) => s.applyProfileState)
@@ -334,6 +349,26 @@ export function ContextPanel() {
         </div>
       )}
 
+      {oneAtATime && (
+        <div role="tablist" aria-label="Context to edit" className="flex shrink-0 border-b border-weathered px-1">
+          {CONTEXT_TYPES.map(({ type, title }) => (
+            <button
+              key={type}
+              type="button"
+              role="tab"
+              aria-selected={shownType === type}
+              onClick={() => setShownType(type)}
+              className={`min-h-11 flex-1 border-b-2 px-1 text-xs font-medium ${shownType === type
+                ? 'border-rca-red text-soft-charcoal'
+                : 'border-transparent text-soft-charcoal/55'
+              }`}
+            >
+              {title}{unsavedTypes.includes(type) && <span className="text-warning" aria-label="Unsaved"> *</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex-1 flex flex-col p-3 gap-3 min-h-0">
         {CONTEXT_TYPES.map(({ type, title, placeholder }) => (
           <ContextEditor
@@ -342,6 +377,8 @@ export function ContextPanel() {
             type={type}
             title={title}
             placeholder={placeholder}
+            hidden={oneAtATime && type !== shownType}
+            onDirtyChange={oneAtATime ? handleDirtyChange : undefined}
           />
         ))}
       </div>

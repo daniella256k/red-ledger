@@ -22,7 +22,7 @@ async function stream(lines: unknown[], maxTokens?: number) {
       onChunk: (chunk) => {
         if (chunk.type === 'reasoning_echo') return
         chunks.push(chunk)
-        if (chunk.type === 'done') resolve()
+        if (chunk.type === 'done' || chunk.type === 'error') resolve()
       }
     })
   })
@@ -36,6 +36,28 @@ afterEach(() => {
 })
 
 describe('OllamaProvider', () => {
+  it('reports an error partway through a reply', async () => {
+    const { chunks } = await stream([{ message: { content: 'Hel' } }, { error: 'llama runner process has terminated' }])
+    expect(chunks).toEqual([
+      { type: 'text', content: 'Hel' },
+      { type: 'error', error: 'Ollama: llama runner process has terminated' }
+    ])
+  })
+
+  it('reads a last line that comes without a line break', async () => {
+    vi.spyOn(axios, 'post').mockResolvedValue({
+      data: Readable.from([`${JSON.stringify({ message: { content: 'Hel' } })}\n${JSON.stringify({ message: { content: 'lo' }, done: true })}`])
+    })
+    const chunks: ProviderChunk[] = []
+    await new Promise<void>((resolve) => {
+      new OllamaProvider('', 'http://ollama').sendStreaming({
+        messages: [], model: 'llama', tools: [],
+        onChunk: (chunk) => { chunks.push(chunk); if (chunk.type === 'done') resolve() }
+      })
+    })
+    expect(chunks.flatMap((chunk) => (chunk.type === 'text' ? [chunk.content] : []))).toEqual(['Hel', 'lo'])
+  })
+
   it('leaves temperature to the model', async () => {
     const { body } = await stream([{ done: true }])
     expect(body.options).not.toHaveProperty('temperature')

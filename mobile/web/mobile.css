@@ -9,17 +9,18 @@
 }
 
 .mobile-app .message-actions {
-  height: 32px;
+  height: 40px;
 }
 
 .mobile-app .message-action-btn {
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 40px;
+  min-height: 40px;
   color: rgb(var(--color-message-action) / 0.55);
 }
 
 .mobile-app .conversation-item {
-  min-height: 48px;
+  min-height: 52px;
+  user-select: none;
 }
 
 /* The open chat's row shows its pin, rename and delete buttons. */
@@ -29,17 +30,24 @@
 
 .mobile-app .conversation-item.active > .hidden button {
   display: flex;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 40px;
+  min-height: 44px;
   align-items: center;
   justify-content: center;
 }
 
-/* Replies use the whole width. The user's own messages stay a little narrower, to tell them apart. */
+/* Replies use the whole width, without a box. The user's own messages stay a little narrower, to tell them apart. */
 .mobile-app .message-bubble.assistant,
 .mobile-app .assistant-message-shell,
 .mobile-app .assistant-reply-column {
   max-width: 100%;
+}
+
+.mobile-app .message-bubble.assistant {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
 }
 
 .mobile-app .message-bubble.user {
@@ -117,9 +125,92 @@
   transform: none;
 }
 
-.mobile-drawer.is-right .btn-xs {
-  min-width: 34px;
-  min-height: 34px;
+/* The profile list gives way, so its buttons are never cut off. */
+.mobile-drawer.is-right > div > :first-child {
+  height: 52px;
+  padding-inline: 0.75rem 0.25rem;
+}
+
+.mobile-drawer.is-right > div > :first-child > div {
+  flex: 1 1 0;
+  gap: 0;
+}
+
+.mobile-drawer.is-right > div > :first-child span {
+  display: none;
+}
+
+.mobile-drawer.is-right > div > :first-child select {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+/* Comfortable to hit with a finger. */
+.mobile-drawer .btn-xs,
+.mobile-drawer .btn-sm {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.mobile-drawer .input,
+.mobile-drawer .select {
+  min-height: 42px;
+}
+
+.mobile-drawer [role="tab"],
+.mobile-drawer button[title="Chats"],
+.mobile-drawer button[title="Workspace"],
+.mobile-drawer button[title="Settings"],
+.mobile-drawer .file-tree-item,
+.mobile-drawer .divider {
+  min-height: 44px;
+}
+
+.mobile-chat .svg-figure-action {
+  min-height: 40px;
+}
+
+/* A small icon with room around it that also counts. */
+.mobile-app [data-help] {
+  position: relative;
+}
+
+.mobile-app [data-help]::after {
+  position: absolute;
+  inset: -14px -6px -14px -20px;
+  content: "";
+}
+
+/* The search box, whose icon and clear button were made for a smaller one. */
+.mobile-drawer input[aria-label="Search chats"] {
+  padding-inline: 2rem 2.75rem;
+}
+
+.mobile-drawer button[aria-label="Clear search"] {
+  right: 0;
+  display: flex;
+  width: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-jump {
+  position: absolute;
+  left: 50%;
+  z-index: 19;
+  display: flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(var(--color-weathered));
+  border-radius: 9999px;
+  background: rgb(var(--color-paper));
+  color: rgb(var(--color-soft-charcoal) / 0.8);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+  transform: translateX(-50%);
 }
 
 .mobile-sheet {
@@ -170,4 +261,48 @@
 /* Long unbroken text (addresses, JSON) wraps instead of making the chat scroll sideways. Code blocks and tables still scroll by themselves. */
 .mobile-chat .message-bubble {
   overflow-wrap: anywhere;
+}
+
+/* Words in a table stay whole, and a table too wide for the screen scrolls by itself. */
+.mobile-chat .message-bubble table {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: break-word;
+}
+
+/* With this many columns it scrolls anyway, so sentences get some room. */
+.mobile-chat .message-bubble tr:has(> :nth-child(4)) > td {
+  min-width: 6rem;
+}
+
+/* The model menu, at a size for fingers; the list of all models is a page of its own. */
+.mobile-app .model-trigger {
+  min-height: 32px;
+}
+
+.mobile-app .model-item {
+  min-height: 46px;
+  font-size: 14px;
+}
+
+.mobile-app .model-star {
+  width: 46px;
+  height: 46px;
+}
+
+.mobile-app .model-browser {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  max-width: none;
+  height: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.mobile-app .model-browser input {
+  height: 42px;
 }

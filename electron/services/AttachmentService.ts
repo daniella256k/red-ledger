@@ -105,9 +105,11 @@ export async function parseAttachmentFile(filePath: string): Promise<Attachment>
   const imageMime = IMAGE_MIME_BY_EXTENSION[extension]
 
   if (imageMime) {
-    if (statSync(filePath).size > MAX_IMAGE_ATTACHMENT_BYTES) {
+    const { size } = statSync(filePath)
+    if (size > MAX_IMAGE_ATTACHMENT_BYTES) {
       throw new AttachmentError('too large')
     }
+    if (size === 0) throw new AttachmentError('empty file')
     const base64Image = readFileSync(filePath).toString('base64')
     return {
       kind: 'image',

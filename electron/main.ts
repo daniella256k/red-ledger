@@ -783,6 +783,11 @@ app.whenReady().then(() => {
   if (!gotLock) return
   useBackgroundRunners({
     search: () => channelFromWorker(new Worker(taskWorkerPath, { name: 'red-ledger-search' })),
+    // A page too big to read stops its own thread, not the app.
+    pages: () => channelFromWorker(new Worker(taskWorkerPath, {
+      name: 'red-ledger-pages',
+      resourceLimits: { maxOldGenerationSizeMb: 1024 }
+    })),
     // A calculation that grows too big stops its own thread, not the app.
     math: () => channelFromWorker(new Worker(taskWorkerPath, {
       name: 'red-ledger-math',

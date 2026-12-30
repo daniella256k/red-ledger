@@ -18,6 +18,7 @@ export function HelpIcon({ title, label }: { title: string; label: string }) {
       className="text-soft-charcoal/40 hover:text-soft-charcoal/60 cursor-help"
       title={title}
       aria-label={label}
+      data-help
     >
       <CircleHelp size={12} />
     </span>

@@ -57,8 +57,44 @@ marked.use(mathExtension)
 // Temml writes that they drop is `form` on <mo> (prefix/postfix spacing), so
 // it is allowed there and nowhere else: on HTML elements `form` links a
 // button to a form.
+//
+// Raw HTML in a reply (which may repeat a web page) can't be allowed to look
+// like the app: no style sheets, no form fields, nothing that opens on top of
+// the window. index.css also clips each reply to its own box.
 const SANITIZE_CONFIG = {
-  ADD_ATTR: (attr: string, tag: string) => tag === 'mo' && attr === 'form'
+  ADD_ATTR: (attr: string, tag: string) => tag === 'mo' && attr === 'form',
+  FORBID_TAGS: ['style', 'form', 'fieldset', 'textarea', 'select', 'option', 'optgroup', 'datalist', 'dialog'],
+  FORBID_ATTR: ['popover', 'popovertarget', 'popovertargetaction']
+}
+
+// Classes kept outside and inside math: what this file, markdownMath.ts and
+// Temml write. The app's own (Tailwind's `fixed`, daisyUI's `modal`) would
+// otherwise work in a reply too.
+const REPLY_CLASS = /^(?:code-(?:block|block-header|lang|copy-btn|copy-icon|copied-icon)|has-lang|math-(?:display|error))$/
+const MATH_CLASS = /^(?:(?:tml|chr|wbk|ff|phasor|longdiv)-[a-z0-9-]+|mathcal|mathscr|menclose|upstrike|downstrike|sout|actuarial|circle-pad|textcircle|special-fraction)$/
+
+function keepClasses(node: Element, allowed: RegExp): void {
+  const written = node.getAttribute('class')
+  if (written === null) return
+  const kept = written.split(/\s+/).filter((name) => allowed.test(name)).join(' ')
+  if (kept) node.setAttribute('class', kept)
+  else node.removeAttribute('class')
+}
+
+/** Drops inline positioning, except how Temml overlaps symbols inside a formula. */
+function dropPositioning(node: Element): void {
+  const { style } = node as HTMLElement
+  if (!style?.position) return
+  const inFormula = !!node.parentElement?.closest('math')
+  if (inFormula && (style.position === 'relative' || style.position === 'absolute')) return
+  style.removeProperty('position')
+}
+
+/** A task list's checkbox and a code block's copy button; any other field or button goes. */
+function isOwnControl(node: Element): boolean {
+  return node.tagName === 'INPUT'
+    ? node.getAttribute('type') === 'checkbox'
+    : node.classList.contains('code-copy-btn') && !!node.parentElement?.classList.contains('code-block')
 }
 
 // Inside a code block's <pre><code>, only what the highlighter writes is kept:
@@ -88,7 +124,14 @@ function markdownPurifier(): DOMPurifyInstance {
     if (!(node instanceof Element) || data.tagName === 'span' || !inCodeBlock(node)) return
     node.replaceWith(node.ownerDocument.createTextNode(node.textContent ?? ''))
   })
+  purifier.addHook('uponSanitizeElement', (node, data) => {
+    if (!(node instanceof Element) || (data.tagName !== 'input' && data.tagName !== 'button') || isOwnControl(node)) return
+    node.replaceWith(node.ownerDocument.createTextNode(node.textContent ?? ''))
+  })
   purifier.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'INPUT') node.setAttribute('disabled', '')
+    if (!inCodeBlock(node) && node.tagName !== 'CODE') keepClasses(node, node.closest('math') ? MATH_CLASS : REPLY_CLASS)
+    dropPositioning(node)
     if (node.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') keepOnlyClasses(node, CODE_CLASS)
     else if (node.tagName === 'SPAN' && inCodeBlock(node)) keepOnlyClasses(node, TOKEN_CLASS)
   })
@@ -106,6 +149,11 @@ export function renderMarkdown(text: string, options: RenderOptions = {}): strin
   let html: string
   try {
     html = marked.parse(text) as string
+  } catch {
+    // Thousands of nested quotes or lists overflow the parser: show the text as written.
+    const plain = document.createElement('p')
+    plain.textContent = text
+    html = plain.outerHTML
   } finally {
     parsingStreamingReply = false
   }

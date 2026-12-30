@@ -129,10 +129,11 @@ describe('sanitizing code blocks', () => {
     expect(title.className).toBe('hljs-title function_')
   })
 
-  it('leaves elements outside code blocks to the usual rules', () => {
+  it('keeps elements outside code blocks, without their classes', () => {
     const root = render('<p><b class="x">bold</b> <span class="any">s</span></p>')
-    expect(root.querySelector('b.x')).not.toBeNull()
-    expect(root.querySelector('span.any')).not.toBeNull()
+    expect(root.querySelector('p > b')).not.toBeNull()
+    expect(root.querySelector('p > span')).not.toBeNull()
+    expect(root.querySelector('[class]')).toBeNull()
   })
 })
 

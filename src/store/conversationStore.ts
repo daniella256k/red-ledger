@@ -63,6 +63,8 @@ interface ConversationState {
   addComposerAttachments: (attachments: Attachment[]) => void
   removeComposerAttachment: (index: number) => void
   clearComposer: () => void
+  /** Puts a message that could not be sent back in its chat's box, before anything typed since. */
+  restoreComposer: (conversationId: string, content: ComposerContent) => void
 }
 
 /** The message box contents for whatever is on screen. */
@@ -354,6 +356,18 @@ export const useConversationStore = create<ConversationState>((set, get) => ({
     set((state) => {
       if (state.activeConversationId !== null) return { chatComposer: EMPTY_COMPOSER }
       return state.draft ? { draft: { ...state.draft, ...EMPTY_COMPOSER } } : {}
+    })
+  },
+
+  restoreComposer: (conversationId, { input, attachments }) => {
+    set((state) => {
+      if (state.activeConversationId !== conversationId) return {}
+      return {
+        chatComposer: {
+          input: [input, state.chatComposer.input].filter(Boolean).join('\n'),
+          attachments: [...attachments, ...state.chatComposer.attachments]
+        }
+      }
     })
   }
 }))

@@ -2,6 +2,50 @@ import { registerTool } from './registry'
 import { toolDialog } from './toolDialog'
 import { requireObjectArgs, requireStringArg } from './args'
 
+/** Where `text` occurs in `content`, overlaps included; two are enough to tell it isn't unique. */
+function findMatches(content: string, text: string): number[] {
+  const first = content.indexOf(text)
+  if (first === -1) return []
+  const second = content.indexOf(text, first + 1)
+  return second === -1 ? [first] : [first, second]
+}
+
+const withLf = (text: string) => text.replace(/\r\n/g, '\n')
+
+/** The offset in `content` of an offset in withLf(content). */
+function originalOffset(content: string, lfOffset: number): number {
+  let removed = 0
+  for (let at = content.indexOf('\r\n'); at !== -1 && at - removed < lfOffset; at = content.indexOf('\r\n', at + 2)) {
+    removed += 1
+  }
+  return lfOffset + removed
+}
+
+/** Whether most of a text's line breaks are Windows ones. */
+function usesCrlf(content: string): boolean {
+  const crlf = content.split('\r\n').length - 1
+  return crlf > (content.split('\n').length - 1) - crlf
+}
+
+/**
+ * Where old_string is: exactly as given, or with the file's own line breaks,
+ * since read_file shows a range of lines without their CRs.
+ */
+function locate(content: string, oldString: string): { matches: number; start: number; end: number } {
+  if (oldString.includes('\r') || !content.includes('\r\n')) {
+    const exact = findMatches(content, oldString)
+    if (exact.length > 0) return { matches: exact.length, start: exact[0], end: exact[0] + oldString.length }
+  }
+  const wanted = withLf(oldString)
+  const found = findMatches(withLf(content), wanted)
+  if (found.length === 0) return { matches: 0, start: -1, end: -1 }
+  return {
+    matches: found.length,
+    start: originalOffset(content, found[0]),
+    end: originalOffset(content, found[0] + wanted.length)
+  }
+}
+
 registerTool({
   definition: {
     type: 'function',
@@ -17,7 +61,7 @@ registerTool({
           },
           old_string: {
             type: 'string',
-            description: 'Exact literal string to find and replace. Must match character-for-character including whitespace. Must be unique within the file.'
+            description: 'Exact literal string to find and replace. Must match character-for-character including whitespace (line breaks match either style, and the file keeps its own). Must be unique within the file.'
           },
           new_string: {
             type: 'string',
@@ -53,24 +97,28 @@ registerTool({
     // want to prompt once (in editFile) when strict mode is on, not twice.
     const content = workspace.readTextForEdit(path)
 
-    const index = content.indexOf(oldString)
-    if (index === -1) {
+    const { matches, start, end } = locate(content, oldString)
+    if (matches === 0) {
       return {
         error: `old_string not found in "${path}". The file content may differ from what you expected; re-read the file before retrying.`,
         path
       }
     }
 
-    const secondMatch = content.indexOf(oldString, index + oldString.length)
-    if (secondMatch !== -1) {
+    if (matches > 1) {
       return {
         error: `old_string matches multiple locations in "${path}". Include more surrounding context so it uniquely identifies the target region.`,
         path
       }
     }
 
-    const updated = content.slice(0, index) + newString + content.slice(index + oldString.length)
-    await workspace.editFile(adapter, path, updated)
+    // New lines get the line breaks the file already uses.
+    const replacement = usesCrlf(content) ? withLf(newString).replace(/\n/g, '\r\n') : newString
+    const updated = content.slice(0, start) + replacement + content.slice(end)
+    if (updated === content) {
+      return { error: `That edit changes nothing: "${path}" keeps its own line breaks.`, path }
+    }
+    await workspace.editFile(adapter, path, updated, content)
 
     return { success: true, path }
   }

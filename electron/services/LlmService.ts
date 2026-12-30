@@ -9,7 +9,7 @@ import type {
   ReasoningEcho,
   ToolDefinition
 } from '../lib/providers/base'
-import { TRUNCATED_REPLY_NOTICE } from '../lib/providers/base'
+import { CONTEXT_FULL_NOTICE, TRUNCATED_REPLY_NOTICE } from '../lib/providers/base'
 import { createProvider, getProviderDisplayName } from '../lib/providers/registry'
 import { describeError, log, type LogDetails } from '../lib/log'
 import { formatToolResultForModel, getToolDefinitions, getToolInfo, getToolParallel, type ToolLimit, type ToolRunOptions } from '../lib/tools/registry'
@@ -26,6 +26,7 @@ import { sanitizeGeneratedChatTitle } from '../../src/lib/chatTitle'
 import { splitThinkingBlocks } from '../../src/lib/thinking'
 import { findMcpServerByPrefix, parseMcpToolName } from '../../src/lib/mcpConfig'
 import { detectFileType } from '../lib/fileType'
+import { wholeCharacterEnd } from '../lib/textCut'
 import { normalizeBaseUrl, reasoningMatches } from '../lib/savedReasoning'
 import type { AttachmentBlob } from './ConversationService'
 import type {
@@ -197,10 +198,7 @@ export function describeToolArguments(args: unknown): string | undefined {
 export function titlePromptText(prompt: string): string {
   const trimmed = prompt.trim()
   if (trimmed.length <= TITLE_PROMPT_MAX_CHARS) return trimmed
-  let cut = trimmed.slice(0, TITLE_PROMPT_MAX_CHARS)
-  // Don't end on the first half of a surrogate pair (an emoji, say).
-  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
-  return cut.trimEnd()
+  return trimmed.slice(0, wholeCharacterEnd(trimmed, TITLE_PROMPT_MAX_CHARS)).trimEnd()
 }
 
 /** Why a title request that didn't fail still gave no title, in words for the log. */
@@ -1476,19 +1474,22 @@ export class LlmService {
 
       let text = ''
       let requestCost: number | undefined
+      let cutOff = false
       const outcome = await new Promise<{ error: string } | null>((resolve) => {
         stream.handle = provider.sendStreaming({
           messages,
           model: request.model,
           tools: [],
           temperature: request.temperature,
-          maxTokens: request.maxTokens ?? (settings.maxTokensEnabled ? settings.maxTokens : undefined),
+          // Not the user's Max Tokens, which is for replies: it could cut the summary off.
+          maxTokens: request.maxTokens,
           reasoningEffort: settings.reasoningEffort,
           // The same history the chat's replies sent, so it can be read from the cache.
           cacheKey: request.conversationId,
           ...(windowSetting ? { contextWindow: windowSetting } : {}),
           onChunk: (chunk: ProviderChunk) => {
             if (chunk.type === 'text') text += chunk.content || ''
+            else if (chunk.type === 'notice') cutOff ||= chunk.content === TRUNCATED_REPLY_NOTICE || chunk.content === CONTEXT_FULL_NOTICE
             else if (chunk.type === 'usage') requestCost = chunk.usage?.cost ?? requestCost
             else if (chunk.type === 'error') resolve({ error: chunk.error || 'The summary request failed.' })
             else if (chunk.type === 'done') resolve(null)
@@ -1499,6 +1500,9 @@ export class LlmService {
       })
       if (stream.cancelled) return null
       if (outcome) throw new Error(outcome.error)
+
+      // Half a summary would stand in for the whole chat from here on.
+      if (cutOff) throw new Error('The summary was cut off before it was finished, so nothing was compacted.')
 
       const summary = text.trim()
       if (!summary) throw new Error('The model returned an empty summary, so nothing was compacted.')

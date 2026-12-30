@@ -603,6 +603,18 @@
 
 /* ─── Markdown Content Styling (assistant messages) ───────────────────────── */
 
+/* A reply can hold raw HTML. Whatever it styles, it stays in its own box: paint
+   containment also holds position: fixed. Anything too wide scrolls inside.
+   The padding keeps focus outlines, and the numbers of a long list, from being
+   clipped at the edge. */
+.rendered-markdown {
+  contain: paint;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 12px;
+  margin: -4px -12px;
+}
+
 .prose a {
   color: rgb(var(--color-link));
   text-decoration: underline;

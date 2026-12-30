@@ -253,6 +253,66 @@ export class OllamaProvider extends BaseLLMProvider {
       if (thinkingText) onChunk({ type: 'reasoning_echo', reasoning: { thinking: thinkingText } })
     }
 
+    /** Handles one line of the stream; true once the reply has ended. */
+    const endsReply = (line: string): boolean => {
+      const trimmed = line.trim()
+      if (!trimmed) return false
+
+      try {
+        const data = JSON.parse(trimmed)
+
+        // The status is already 200, so a failure partway comes as a line of its own.
+        if (data.error) {
+          onChunk({ type: 'error', error: `Ollama: ${typeof data.error === 'string' ? data.error : JSON.stringify(data.error)}` })
+          return true
+        }
+
+        const thinking = extractThinking(data.message?.thinking)
+        if (thinking) {
+          thinkingText += thinking
+          onChunk({ type: 'thinking', content: thinking })
+        }
+
+        // Text content
+        if (data.message?.content) {
+          onChunk({ type: 'text', content: data.message.content })
+        }
+
+        // Tool calls (if supported by the model)
+        if (data.message?.tool_calls) {
+          for (const tc of data.message.tool_calls) {
+            onChunk({
+              type: 'tool_call',
+              toolCall: {
+                // Ollama sends no call IDs. Each needs its own, or results of two
+                // calls to the same tool land on both calls in the chat.
+                id: typeof tc.id === 'string' && tc.id ? tc.id : `call_${randomUUID()}`,
+                name: tc.function?.name || 'unknown',
+                arguments: tc.function?.arguments || {}
+              }
+            })
+          }
+        }
+
+        // Stream complete
+        if (data.done === true) {
+          const usageChunk = reportedUsageChunk(data.prompt_eval_count, data.eval_count)
+          if (usageChunk) onChunk(usageChunk)
+          // Ollama says 'length' both for Max Tokens and for a full context window.
+          if (data.done_reason === 'length') {
+            const hitMaxTokens = !!maxTokens && typeof data.eval_count === 'number' && data.eval_count >= maxTokens
+            onChunk({ type: 'notice', content: hitMaxTokens ? TRUNCATED_REPLY_NOTICE : CONTEXT_FULL_NOTICE })
+          }
+          echoThinking()
+          onChunk({ type: 'done' })
+          return true
+        }
+      } catch {
+        // Skip malformed NDJSON lines
+      }
+      return false
+    }
+
     for await (const chunk of stream) {
       if (controller.signal.aborted) break
 
@@ -263,57 +323,12 @@ export class OllamaProvider extends BaseLLMProvider {
       buffer = lines.pop() || '' // keep last incomplete line
 
       for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-
-        try {
-          const data = JSON.parse(trimmed)
-
-          const thinking = extractThinking(data.message?.thinking)
-          if (thinking) {
-            thinkingText += thinking
-            onChunk({ type: 'thinking', content: thinking })
-          }
-
-          // Text content
-          if (data.message?.content) {
-            onChunk({ type: 'text', content: data.message.content })
-          }
-
-          // Tool calls (if supported by the model)
-          if (data.message?.tool_calls) {
-            for (const tc of data.message.tool_calls) {
-              onChunk({
-                type: 'tool_call',
-                toolCall: {
-                  // Ollama sends no call IDs. Each needs its own, or results of two
-                  // calls to the same tool land on both calls in the chat.
-                  id: typeof tc.id === 'string' && tc.id ? tc.id : `call_${randomUUID()}`,
-                  name: tc.function?.name || 'unknown',
-                  arguments: tc.function?.arguments || {}
-                }
-              })
-            }
-          }
-
-          // Stream complete
-          if (data.done === true) {
-            const usageChunk = reportedUsageChunk(data.prompt_eval_count, data.eval_count)
-            if (usageChunk) onChunk(usageChunk)
-            // Ollama says 'length' both for Max Tokens and for a full context window.
-            if (data.done_reason === 'length') {
-              const hitMaxTokens = !!maxTokens && typeof data.eval_count === 'number' && data.eval_count >= maxTokens
-              onChunk({ type: 'notice', content: hitMaxTokens ? TRUNCATED_REPLY_NOTICE : CONTEXT_FULL_NOTICE })
-            }
-            echoThinking()
-            onChunk({ type: 'done' })
-            return
-          }
-        } catch {
-          // Skip malformed NDJSON lines
-        }
+        if (endsReply(line)) return
       }
     }
+
+    // The last line may come without a line break.
+    if (!controller.signal.aborted && endsReply(buffer + decoder.decode())) return
 
     // If we exited the loop without done=true, send done anyway; a stopped
     // reply's unfinished thinking isn't kept for replay.

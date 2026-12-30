@@ -45,6 +45,8 @@ const TOOL_CALL_TIMEOUT_MS = 120_000
 /** Results larger than this are clipped so one tool can't flood the context. */
 export const MAX_MCP_RESULT_CHARS = 100_000
 const MAX_STDERR_LINES = 20
+/** Pages of tools read from one server; past this it is not going to end. */
+const MAX_TOOL_PAGES = 100
 const MAX_CONFIRM_ARGS_CHARS = 1_500
 /** Tool descriptions sent to the settings UI are clipped; the model still gets the full text. */
 const MAX_STATUS_DESCRIPTION_CHARS = 300
@@ -710,12 +712,16 @@ export class McpService {
 
   private async listAllTools(client: Client): Promise<Tool[]> {
     const tools: Tool[] = []
+    // A server that keeps sending the same page back would never finish.
+    const seen = new Set<string>()
     let cursor: string | undefined
     do {
       const page = await client.listTools(cursor ? { cursor } : undefined)
       tools.push(...page.tools)
       cursor = page.nextCursor
-    } while (cursor)
+      if (cursor && seen.has(cursor)) break
+      if (cursor) seen.add(cursor)
+    } while (cursor && seen.size < MAX_TOOL_PAGES)
     return tools
   }
 

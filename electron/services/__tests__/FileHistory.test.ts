@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { ConversationService } from '../ConversationService'
+import { MAX_HISTORY_FILE_BYTES } from '../FileHistoryService'
 import { WorkspaceService } from '../WorkspaceService'
 import { sanitizeSettings } from '../SettingsService'
 
@@ -151,5 +152,170 @@ describe('file history', () => {
 
     expect(conversations.fileHistory.repliesWithChanges(chat.id)).toEqual([])
     expect(read('notes.md')).toBe('v2')
+  })
+
+  describe('moves', () => {
+    const LARGE = MAX_HISTORY_FILE_BYTES + 1
+    const writeLarge = (name: string, fill: number) => writeFileSync(join(workspaceRoot, name), Buffer.alloc(LARGE, fill))
+    /** A large file's first byte (which one it is), or null when it isn't there whole. */
+    const largeAt = (name: string) => {
+      const path = join(workspaceRoot, name)
+      return existsSync(path) && statSync(path).size === LARGE ? readFileSync(path)[0] : null
+    }
+
+    it('moves a file too large to store back instead of deleting it', async () => {
+      writeLarge('big.mp4', 7)
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'big.mp4', 'videos/one.mp4')
+      await workspace.moveFile(null, 'videos/one.mp4', 'videos/two.mp4')
+
+      expect(conversations.fileHistory.describeChanges(reply.id)).toEqual([
+        { path: 'big.mp4', action: 'restore', changedSince: false },
+        { path: 'videos/one.mp4', action: 'delete', changedSince: false },
+        { path: 'videos/two.mp4', action: 'delete', changedSince: false }
+      ])
+      const result = conversations.fileHistory.undo(reply.id)
+
+      expect(result.skipped).toEqual([])
+      expect(result.failed).toEqual([])
+      expect(largeAt('big.mp4')).toBe(7)
+      expect(existsSync(join(workspaceRoot, 'videos', 'two.mp4'))).toBe(false)
+    })
+
+    it('undoes large files moved into each other\'s places, in whatever order works', async () => {
+      writeLarge('a.bin', 1)
+      writeLarge('b.bin', 2)
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'b.bin', 'c.bin')
+      await workspace.moveFile(null, 'a.bin', 'b.bin')
+
+      expect(conversations.fileHistory.undo(reply.id).failed).toEqual([])
+      expect([largeAt('a.bin'), largeAt('b.bin'), largeAt('c.bin')]).toEqual([1, 2, null])
+    })
+
+    it('leaves two large files that swapped places as they are, losing neither', async () => {
+      writeLarge('a.bin', 1)
+      writeLarge('b.bin', 2)
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'a.bin', 'tmp.bin')
+      await workspace.moveFile(null, 'b.bin', 'a.bin')
+      await workspace.moveFile(null, 'tmp.bin', 'b.bin')
+
+      expect(conversations.fileHistory.undo(reply.id).skipped).toEqual(['a.bin', 'b.bin'])
+      expect([largeAt('a.bin'), largeAt('b.bin')]).toEqual([2, 1])
+    })
+
+    it('undoes a large and a small file that swapped places', async () => {
+      writeLarge('a.bin', 1)
+      writeFileSync(join(workspaceRoot, 'b.bin'), 'small')
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'a.bin', 'tmp.bin')
+      await workspace.moveFile(null, 'b.bin', 'a.bin')
+      await workspace.moveFile(null, 'tmp.bin', 'b.bin')
+
+      expect(conversations.fileHistory.undo(reply.id).skipped).toEqual([])
+      expect(largeAt('a.bin')).toBe(1)
+      expect(read('b.bin')).toBe('small')
+      expect(readdirSync(workspaceRoot).sort()).toEqual(['a.bin', 'b.bin'])
+    })
+
+    it('puts the moved file back when the reply wrote a new one in its old place', async () => {
+      writeLarge('a.bin', 1)
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'a.bin', 'old.bin')
+      await workspace.writeFile(null, 'a.bin', 'new', false)
+      await workspace.moveFile(null, 'a.bin', 'newer.bin')
+
+      expect(conversations.fileHistory.undo(reply.id).skipped).toEqual([])
+      expect(largeAt('a.bin')).toBe(1)
+      expect(readdirSync(workspaceRoot)).toEqual(['a.bin'])
+    })
+
+    it('keeps the moved file when its old place is taken by a folder', async () => {
+      writeFileSync(join(workspaceRoot, 'a.txt'), 'only copy')
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'a.txt', 'b.txt')
+      mkdirSync(join(workspaceRoot, 'a.txt'))
+
+      expect(conversations.fileHistory.undo(reply.id)).toEqual({ undone: [], skipped: ['a.txt', 'b.txt'], failed: [] })
+      expect(read('b.txt')).toBe('only copy')
+    })
+
+    it('keeps a large file moved by a version that did not record moves', async () => {
+      writeLarge('big.mp4', 7)
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'big.mp4', 'moved.mp4')
+      const db = (conversations as unknown as { db: { exec(sql: string): void } }).db
+      db.exec('UPDATE file_changes SET moved_from = NULL')
+
+      expect(conversations.fileHistory.undo(reply.id).skipped).toEqual(['big.mp4', 'moved.mp4'])
+      expect(largeAt('moved.mp4')).toBe(7)
+    })
+  })
+
+  // README.md and readme.md are one file on Windows and Mac.
+  describe.runIf(process.platform === 'win32' || process.platform === 'darwin')('names that differ only in capitals', () => {
+    it('renames a file to other capitals, and undoes it', async () => {
+      writeFileSync(join(workspaceRoot, 'README.md'), 'original')
+      const { reply, workspace } = replyWorkspace()
+
+      await workspace.moveFile(null, 'README.md', 'readme.md')
+      expect(readdirSync(workspaceRoot)).toEqual(['readme.md'])
+
+      expect(conversations.fileHistory.undo(reply.id)).toEqual({ undone: ['README.md'], skipped: [], failed: [] })
+      expect(readdirSync(workspaceRoot)).toEqual(['README.md'])
+      expect(read('README.md')).toBe('original')
+    })
+
+    it.each([['small', 10], ['too large to store', MAX_HISTORY_FILE_BYTES + 1]])('undoes a rename in two steps (%s file)', async (_name, size) => {
+      writeFileSync(join(workspaceRoot, 'README.md'), Buffer.alloc(size, 65))
+      const { reply, workspace } = replyWorkspace()
+      await workspace.moveFile(null, 'README.md', 'tmp.md')
+      await workspace.moveFile(null, 'tmp.md', 'readme.md')
+
+      const result = conversations.fileHistory.undo(reply.id)
+
+      expect(result.skipped).toEqual([])
+      expect(readdirSync(workspaceRoot)).toEqual(['README.md'])
+      expect(statSync(join(workspaceRoot, 'README.md')).size).toBe(size)
+    })
+
+    it('undoes edits made under two spellings to the original', async () => {
+      writeFileSync(join(workspaceRoot, 'README.md'), 'one two')
+      const { reply, workspace } = replyWorkspace()
+      await workspace.editFile(null, 'README.md', 'ONE two')
+      await workspace.editFile(null, 'readme.md', 'ONE TWO')
+
+      expect(conversations.fileHistory.describeChanges(reply.id)).toEqual([
+        { path: 'README.md', action: 'restore', changedSince: false }
+      ])
+      conversations.fileHistory.undo(reply.id)
+      expect(read('README.md')).toBe('one two')
+    })
+
+    it('undoes history saved with one entry per spelling', async () => {
+      writeFileSync(join(workspaceRoot, 'README.md'), 'original')
+      const { chat, reply, workspace } = replyWorkspace()
+      await workspace.editFile(null, 'README.md', 'changed')
+      renameSync(join(workspaceRoot, 'README.md'), join(workspaceRoot, 'readme.md'))
+      const db = (conversations as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): void } } }).db
+      db.prepare(
+        `INSERT INTO file_changes (message_id, workspace_root, relative_path, before_state, before_version, after_hash, changed_at)
+         VALUES (?, ?, 'readme.md', 'absent', NULL, NULL, 1)`
+      ).run(reply.id, workspaceRoot)
+
+      expect(conversations.fileHistory.undo(reply.id).undone).toEqual(['README.md'])
+      expect(read('README.md')).toBe('original')
+      expect(conversations.fileHistory.repliesWithChanges(chat.id)).toEqual([])
+    })
+  })
+
+  it('still refuses to move a file onto another one', async () => {
+    writeFileSync(join(workspaceRoot, 'a.md'), 'a')
+    writeFileSync(join(workspaceRoot, 'b.md'), 'b')
+    const { workspace } = replyWorkspace()
+
+    await expect(workspace.moveFile(null, 'a.md', 'b.md')).rejects.toThrow('Destination already exists')
+    await expect(workspace.moveFile(null, 'a.md', 'a.md')).rejects.toThrow('Destination already exists')
   })
 })

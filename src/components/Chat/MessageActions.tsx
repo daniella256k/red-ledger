@@ -149,6 +149,7 @@ function ReplyCostLabel({ cost }: { cost: ReplyCost }) {
       className="message-actions message-cost"
       tabIndex={0}
       title={details}
+      data-help
       aria-label={`Cost ${text}. ${details.replace(/\n/g, '. ')}`}
     >
       {text}

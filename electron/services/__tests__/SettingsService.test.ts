@@ -574,6 +574,48 @@ describe('SettingsService on disk', () => {
     })
   })
 
+  it('gets the keys back when the keychain is only unavailable for one start', () => {
+    withTempDir((dir) => {
+      const path = join(dir, 'settings.json')
+      const secretsPath = join(dir, 'api-keys.json')
+      let available = true
+      const codec = fakeCodec()
+      const open = () => new SettingsService(path, {
+        secretsPath,
+        getCodec: () => ({
+          ...codec,
+          decode: (data: string) => {
+            if (!available) throw new Error('Keychain unavailable')
+            return codec.decode(data)
+          }
+        })
+      })
+      open().save({ ...sanitizeSettings(undefined), tavilyApiKey: 'tavily-secret', serpApiKey: 'old-serp' })
+
+      available = false
+      const locked = open()
+      expect(locked.getCurrent().tavilyApiKey).toBe('')
+      locked.save({ ...locked.getCurrent(), serpApiKey: 'new-serp', darkMode: true })
+
+      available = true
+      const back = open().getCurrent()
+      expect([back.tavilyApiKey, back.serpApiKey, back.darkMode]).toEqual(['tavily-secret', 'new-serp', true])
+      // Saved with the rest again, so a key cleared from now on stays cleared.
+      expect(readdirSync(dir).sort()).toEqual(['api-keys.json', 'settings.json'])
+      const service = open()
+      service.save({ ...service.getCurrent(), tavilyApiKey: '' })
+      expect(open().getCurrent().tavilyApiKey).toBe('')
+    })
+  })
+
+  it('reads settings saved with a byte order mark', () => {
+    withTempDir((dir) => {
+      const path = join(dir, 'settings.json')
+      writeFileSync(path, '\uFEFF' + JSON.stringify({ ...sanitizeSettings(undefined), orgSite: 'example.org' }))
+      expect(new SettingsService(path).getCurrent().orgSite).toBe('example.org')
+    })
+  })
+
   it('starts without keys when the key file belongs to another keychain', () => {
     withTempDir((dir) => {
       const entries: ForwardedLogEntry[] = []

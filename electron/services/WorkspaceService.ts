@@ -1,4 +1,4 @@
-import { basename, dirname, resolve } from 'path'
+import { basename, dirname, relative, resolve } from 'path'
 import { existsSync, readFileSync, writeFileSync, appendFileSync, readdirSync, statSync, lstatSync, mkdirSync, renameSync } from 'fs'
 import { resolveWorkspacePath, PathJailError } from './pathJail'
 import { loadGitignoreRules, isIgnoredByGitignore, type GitignoreRule } from './gitignore'
@@ -7,7 +7,7 @@ import { DocumentExtractionError, isExtractedDocument } from './DocumentTextServ
 import { runInBackground } from '../workers/background'
 import { decodeText, looksLikeText } from './AttachmentService'
 import { sliceFileContent, type FileSlice, type SliceOptions } from '../lib/tools/fileSlice'
-import { ALWAYS_SKIPPED, grepWorkspace, type GrepMatch, type GrepOptions } from './grep'
+import { ALWAYS_SKIPPED, grepWorkspace, type GrepMatch, type GrepOptions, type GrepResult } from './grep'
 import type { FileChangeRecorder } from './FileHistoryService'
 import type { FileNode, Settings } from '../../src/types'
 
@@ -51,6 +51,20 @@ function readHead(fullPath: string, length: number): Buffer {
 /** Binary, judged like attachments: NUL bytes or many control characters near the start (UTF-16 with a BOM is text). */
 function isBinary(head: Buffer): boolean {
   return !looksLikeText(head.subarray(0, BINARY_PROBE_BYTES))
+}
+
+/** Whether two paths are one existing file whose name differs only in capitals. */
+function isCaseOnlyRename(fromPath: string, toPath: string): boolean {
+  if (basename(fromPath) === basename(toPath) || fromPath.toLowerCase() !== toPath.toLowerCase()) return false
+  const from = statSync(fromPath, { bigint: true })
+  const to = statSync(toPath, { bigint: true })
+  return from.ino === to.ino && from.dev === to.dev
+}
+
+/** Whether UTF-8 text can go on the end of a file that starts like this. */
+function isUtf8Appendable(head: Buffer): boolean {
+  const isUtf16 = head.length >= 2 && ((head[0] === 0xff && head[1] === 0xfe) || (head[0] === 0xfe && head[1] === 0xff))
+  return !isUtf16 && !head.includes(0) && !isBinary(head)
 }
 
 function formatMegabytes(bytes: number): string {
@@ -114,20 +128,22 @@ export class WorkspaceService {
    */
   private changeFiles<T>(fullPaths: string[], change: () => T): T {
     const record = (step: 'beforeChange' | 'afterChange') => {
-      if (!this.history) return
-      for (const fullPath of fullPaths) {
-        try {
-          this.history[step](fullPath)
-        } catch (err) {
-          log.warn('WorkspaceService', `Could not record file history for ${fullPath}`, describeError(err))
-        }
-      }
+      for (const fullPath of fullPaths) this.recordHistory(fullPath, (history) => history[step](fullPath))
     }
     record('beforeChange')
     try {
       return change()
     } finally {
       record('afterChange')
+    }
+  }
+
+  private recordHistory(fullPath: string, record: (history: FileChangeRecorder) => void): void {
+    if (!this.history) return
+    try {
+      record(this.history)
+    } catch (err) {
+      log.warn('WorkspaceService', `Could not record file history for ${fullPath}`, describeError(err))
     }
   }
 
@@ -360,6 +376,12 @@ export class WorkspaceService {
         `Appending text to "${relativePath}" would corrupt the document. Write a new file instead.`
       )
     }
+    if (append && fileExists && !isUtf8Appendable(readHead(fullPath, BINARY_PROBE_BYTES))) {
+      throw new PathJailError(
+        'UNSUPPORTED_FILE',
+        `"${relativePath}" is binary or UTF-16, so appending text to it would corrupt it. Write a new file instead.`
+      )
+    }
     await this.confirmWriteAllowed(dialog, relativePath, fullPath, fileExists, append)
 
     this.changeFiles([fullPath], () => {
@@ -375,7 +397,9 @@ export class WorkspaceService {
   async editFile(
     dialog: DialogAdapter | null,
     relativePath: string,
-    content: string
+    content: string,
+    /** The text `content` was made from; the edit fails if the file has changed since. */
+    basedOn?: string
   ): Promise<void> {
     const { fullPath, fileExists } = this.resolveWriteTarget(relativePath)
     if (!fileExists) {
@@ -394,6 +418,12 @@ export class WorkspaceService {
       if (confirmed.response === 0) {
         throw new PathJailError('USER_DENIED', 'User denied file edit')
       }
+    }
+    if (basedOn !== undefined && this.readTextForEdit(relativePath) !== basedOn) {
+      throw new PathJailError(
+        'FILE_CHANGED',
+        `"${relativePath}" was changed while this edit was waiting, so nothing was written. Read it again before retrying.`
+      )
     }
 
     this.changeFiles([fullPath], () => writeFileSync(fullPath, content, 'utf-8'))
@@ -437,7 +467,8 @@ export class WorkspaceService {
       toDisplay = `${toRelative.replace(/[\\/]+$/, '')}/${basename(fromPath)}`
       toPath = this.resolveWriteTarget(toDisplay).fullPath
     }
-    if (existsSync(toPath)) {
+    // On Windows and Mac, readme.md "exists" when README.md does: renaming one to the other is fine.
+    if (existsSync(toPath) && !isCaseOnlyRename(fromPath, toPath)) {
       throw new Error(`Destination already exists: ${toDisplay}. Choose a different name.`)
     }
 
@@ -459,6 +490,7 @@ export class WorkspaceService {
       mkdirSync(dirname(toPath), { recursive: true })
       renameSync(fromPath, toPath)
     })
+    this.recordHistory(toPath, (history) => history.afterMove(fromPath, toPath))
     return { from: fromRelative, to: toDisplay }
   }
 
@@ -484,11 +516,11 @@ export class WorkspaceService {
     if (!this.workspacePath) {
       throw new PathJailError('WORKSPACE_NOT_SET', 'No workspace directory selected')
     }
-    return grepWorkspace(this.workspacePath, options)
+    return grepWorkspace(this.workspacePath, options).matches
   }
 
   /** Searches the workspace's files in a worker thread, so a big search doesn't hold up the app. */
-  async searchFiles(options: GrepOptions): Promise<GrepMatch[]> {
+  async searchFiles(options: GrepOptions): Promise<GrepResult> {
     if (!this.workspacePath) {
       throw new PathJailError('WORKSPACE_NOT_SET', 'No workspace directory selected')
     }
@@ -583,7 +615,7 @@ export class WorkspaceService {
         continue
       }
 
-      const relativePath = fullPath.slice(rootPath.length + 1).replace(/\\/g, '/')
+      const relativePath = relative(rootPath, fullPath).replace(/\\/g, '/')
       const isDir = entry.isDirectory()
       if (isIgnoredByGitignore(relativePath, isDir, gitignoreRules)) continue
 

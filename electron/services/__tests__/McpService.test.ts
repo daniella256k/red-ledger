@@ -160,6 +160,21 @@ describe('McpService connections', () => {
     }])
   })
 
+  it('stops listing tools when a server keeps sending the same page', async () => {
+    const { service, registry, factory: { servers } } = setup()
+    activeService = service
+    let pages = 0
+    service.applyServers([stdioServer()])
+    servers[0].server.setRequestHandler(ListToolsRequestSchema, async () => {
+      pages += 1
+      return { tools: pages === 1 ? servers[0].tools : [], nextCursor: 'again' }
+    })
+    await waitForState(service, 'srv-1', 'connected')
+
+    expect(pages).toBe(2)
+    expect([...registry.keys()].sort()).toEqual(['everything__echo', 'everything__fail'])
+  })
+
   it('passes the server JSON Schema through unchanged', async () => {
     const { service, registry } = setup()
     activeService = service

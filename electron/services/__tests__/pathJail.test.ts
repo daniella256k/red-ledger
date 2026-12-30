@@ -75,6 +75,15 @@ if (process.platform === 'win32') {
         .toThrow(PathJailError)
     })
 
+    it('rejects device names, but not names that only start like one', () => {
+      for (const path of ['nul', 'CON', 'aux.txt', 'notes/com1.md', 'lpt9', 'nul .txt']) {
+        expect(() => resolveWorkspacePath(ROOT, path)).toThrow(/reserves for devices/)
+      }
+      for (const path of ['null.txt', 'console.log', 'auxiliary/a.md', 'com10.txt', 'my.nul']) {
+        expect(() => resolveWorkspacePath(ROOT, path)).not.toThrow()
+      }
+    })
+
     it('rejects invalid Windows chars', () => {
       expect(() => resolveWorkspacePath(ROOT, 'file<name>.txt'))
         .toThrow(PathJailError)

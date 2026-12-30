@@ -133,7 +133,7 @@ describe('database schema versions', () => {
     })
 
     const upgraded = open(path)
-    expect(userVersion(path)).toBe(10)
+    expect(userVersion(path)).toBe(upgraded.schemaVersion)
     const columns = (table: string) => withRaw(path, (db) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name))
     expect(columns('messages')).toContain('cost')
     expect(columns('conversations')).toContain('overhead_cost')
@@ -146,6 +146,21 @@ describe('database schema versions', () => {
     // New replies save theirs.
     upgraded.updateMessage(reply.id, { cost: { total: 0.01, requests: 1, costedRequests: 1, modelCost: 0.01, promptTokens: 100, completionTokens: 10 } })
     expect(upgraded.listMessages(chat.id)[1].cost?.total).toBe(0.01)
+  })
+
+  it('adds where moved files came from to a 1.11 database', () => {
+    const path = dbFile()
+    close(open(path))
+    // As 1.11 left it: schema 10, no moved_from column.
+    withRaw(path, (db) => {
+      db.exec('ALTER TABLE file_changes DROP COLUMN moved_from')
+      db.pragma('user_version = 10')
+    })
+
+    const upgraded = open(path)
+    expect(userVersion(path)).toBe(upgraded.schemaVersion)
+    const columns = withRaw(path, (db) => (db.prepare('PRAGMA table_info(file_changes)').all() as Array<{ name: string }>).map((c) => c.name))
+    expect(columns).toContain('moved_from')
   })
 
   it('refuses a database from a newer version and leaves it as it was', () => {

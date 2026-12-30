@@ -159,6 +159,11 @@ export function isApiKeyReference(value: string): boolean {
   return value.includes('${')
 }
 
+/** Where a key file that couldn't be read is kept (see readSecrets). */
+function asidePath(secretsPath: string): string {
+  return `${secretsPath}.unreadable`
+}
+
 function cloneSettings(settings: Settings): Settings {
   return JSON.parse(JSON.stringify(settings)) as Settings
 }
@@ -188,6 +193,10 @@ export class SettingsService {
   private options: SettingsServiceOptions
   private currentSettings: Settings
   private resolvedSettings: Settings
+  /** The key file exists but couldn't be read on the last load. */
+  private keyFileUnreadable = false
+  /** Keys from a file set aside earlier are among the current ones, so it can go once they are saved. */
+  private asideKeysMerged = false
   /** Set once a corrupt settings file has been copied aside, so repeat loads don't copy it again. */
   private keptCorruptCopy = false
 
@@ -223,6 +232,7 @@ export class SettingsService {
     const sanitized = sanitizeSettings(settings)
     const storage = this.secretStorage()
     if (storage) {
+      this.setAsideUnreadableKeys(storage.path)
       const onDisk = cloneSettings(sanitized)
       const secrets: Record<string, string> = {}
       for (const field of SECRET_FIELDS) {
@@ -236,6 +246,10 @@ export class SettingsService {
         encrypted: true,
         data: storage.codec.encode(JSON.stringify(secrets))
       }))
+      if (this.asideKeysMerged) {
+        rmSync(asidePath(storage.path), { force: true })
+        this.asideKeysMerged = false
+      }
       writeFileAtomic(this.settingsPath, JSON.stringify(onDisk, null, 2))
     } else {
       writeFileAtomic(this.settingsPath, JSON.stringify(sanitized, null, 2))
@@ -271,29 +285,62 @@ export class SettingsService {
     }
   }
 
-  /** Keys from the encrypted key file; empty when there is none or it can't be read here. */
+  /**
+   * Keys from the encrypted key file, and from one set aside earlier that can
+   * be read again; empty when there is none or it can't be read here.
+   */
   private readSecrets(): Record<string, string> {
     const { secretsPath, getCodec } = this.options
-    if (!secretsPath || !getCodec || !existsSync(secretsPath)) return {}
-    try {
-      const codec = getCodec()
-      const decode = codec.encrypted
-        ? (data: string) => codec.decode(data)
-        : codec.decodeEncrypted ? (data: string) => codec.decodeEncrypted!(data) : null
-      if (!decode) throw new Error('Encryption is not available')
-      const file = JSON.parse(readFileSync(secretsPath, 'utf-8')) as { data?: unknown }
-      if (typeof file.data !== 'string') return {}
-      const parsed = JSON.parse(decode(file.data)) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-      return Object.fromEntries(
-        Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-      )
-    } catch (err) {
-      // Another computer's or user's keychain (a copied portable folder, say):
-      // the keys have to be entered again, and the file is replaced on save.
-      log.warn('SettingsService', 'Could not read saved API keys', describeError(err))
-      return {}
+    this.keyFileUnreadable = false
+    this.asideKeysMerged = false
+    if (!secretsPath || !getCodec) return {}
+
+    let secrets: Record<string, string> = {}
+    if (existsSync(secretsPath)) {
+      try {
+        secrets = this.decodeSecrets(secretsPath, getCodec())
+      } catch (err) {
+        // The keychain is not available right now, or it is another computer's
+        // or user's (a copied portable folder, say): the keys have to be
+        // entered again, and the file is set aside on save.
+        log.warn('SettingsService', 'Could not read saved API keys', describeError(err))
+        this.keyFileUnreadable = true
+      }
     }
+    if (existsSync(asidePath(secretsPath))) {
+      try {
+        secrets = { ...this.decodeSecrets(asidePath(secretsPath), getCodec()), ...secrets }
+        this.asideKeysMerged = true
+      } catch {
+        // Still not readable here; it stays for when it is.
+      }
+    }
+    return secrets
+  }
+
+  private decodeSecrets(path: string, codec: SecretCodec): Record<string, string> {
+    const decode = codec.encrypted
+      ? (data: string) => codec.decode(data)
+      : codec.decodeEncrypted ? (data: string) => codec.decodeEncrypted!(data) : null
+    if (!decode) throw new Error('Encryption is not available')
+    const file = JSON.parse(readFileSync(path, 'utf-8')) as { data?: unknown }
+    if (typeof file.data !== 'string') return {}
+    const parsed = JSON.parse(decode(file.data)) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(
+      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    )
+  }
+
+  /** Keeps a key file that couldn't be read, which a save would otherwise replace for good. */
+  private setAsideUnreadableKeys(secretsPath: string): void {
+    if (!this.keyFileUnreadable) return
+    try {
+      copyFileSync(secretsPath, asidePath(secretsPath))
+    } catch (err) {
+      log.warn('SettingsService', 'Could not keep the unreadable API key file', describeError(err))
+    }
+    this.keyFileUnreadable = false
   }
 
   private resolveKeys(settings: Settings): Settings {
@@ -316,7 +363,8 @@ export class SettingsService {
   private loadFromDisk(): Settings {
     try {
       if (existsSync(this.settingsPath)) {
-        const raw = readFileSync(this.settingsPath, 'utf-8')
+        // Notepad and PowerShell can save a byte order mark, which JSON doesn't allow.
+        const raw = readFileSync(this.settingsPath, 'utf-8').replace(/^\uFEFF/, '')
         const parsed = JSON.parse(raw) as Partial<Settings>
         const settings = sanitizeSettings(parsed)
 
@@ -330,7 +378,7 @@ export class SettingsService {
         const encrypting = this.secretStorage() !== null
         // Or the other way: a key file that can be read but no longer
         // written encrypted (see safeStorageCodec) moves into settings.json.
-        if ((hasPlainKeys && encrypting) || (keysFromFile > 0 && !encrypting)) {
+        if (((hasPlainKeys || this.asideKeysMerged) && encrypting) || (keysFromFile > 0 && !encrypting)) {
           try {
             return this.save(settings)
           } catch (err) {

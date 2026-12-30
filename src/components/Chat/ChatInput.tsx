@@ -210,7 +210,7 @@ export function ChatInput({ streaming }: ChatInputProps) {
   const isDisabled = !settings
 
   return (
-    <div className="border-t border-weathered bg-paper-stack/30 px-4 py-3">
+    <div className="relative border-t border-weathered bg-paper-stack/30 px-4 py-3">
       {/* Attachment pills */}
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mb-2">

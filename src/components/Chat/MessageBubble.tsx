@@ -406,7 +406,7 @@ export function MessageBubble({
             <ChevronRight size={12} className="shrink-0 group-open/summary:rotate-90 transition-transform" />
           </summary>
           <div
-            className="prose prose-sm max-w-none mt-2 text-soft-charcoal/80"
+            className="rendered-markdown prose prose-sm max-w-none mt-2 text-soft-charcoal/80"
             onClick={copyCodeOnClick}
             dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
           />
@@ -578,7 +578,7 @@ export function MessageBubble({
                     className="message-bubble assistant"
                   >
                     <div
-                      className="prose prose-sm max-w-none"
+                      className="rendered-markdown prose prose-sm max-w-none"
                       onClick={copyCodeOnClick}
                       dangerouslySetInnerHTML={{ __html: seg.html }}
                     />

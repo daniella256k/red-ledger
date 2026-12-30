@@ -7,8 +7,10 @@ import type {
 import { lookup } from 'node:dns/promises'
 import type { LookupAddress } from 'node:dns'
 import { isIP } from 'node:net'
-import { extractHtmlPage } from './webExtract'
-import { extractPdfTextFromBuffer } from './PdfAttachmentService'
+import { runInBackground } from '../workers/background'
+import type { ExtractedPage } from './webExtract'
+import { describeError, log } from '../lib/log'
+import { wholeCharacterEnd } from '../lib/textCut'
 import { WIKI_SNIPPET_MAX_CHARS, finishResults, normalizeSiteHost, toSearchResult } from './searchResults'
 import type {
   FetchUrlResult,
@@ -202,6 +204,8 @@ export function sliceDocument(
         break
       }
     }
+    // At least one character, so the next page always starts further on.
+    end = Math.max(wholeCharacterEnd(text, end), start + 1)
   }
 
   return {
@@ -729,7 +733,7 @@ export class SearchService {
     if (kind === 'pdf') {
       let text: string
       try {
-        text = await extractPdfTextFromBuffer(bytes)
+        text = await runInBackground('extractPdf', { data: bytes })
       } catch (err) {
         throw new SearchError('EXTRACTION_FAILED', `Could not read the PDF: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -741,7 +745,13 @@ export class SearchService {
 
     const decoded = decodeBody(bytes, contentTypeHeader)
     if (kind === 'html') {
-      const page = extractHtmlPage(decoded, finalUrl.toString())
+      let page: ExtractedPage
+      try {
+        page = await runInBackground('extractWebPage', { html: decoded, url: finalUrl.toString() })
+      } catch (err) {
+        log.warn('SearchService', 'Could not read a web page', { host: finalUrl.hostname, chars: decoded.length, ...describeError(err) })
+        throw new SearchError('EXTRACTION_FAILED', 'The page is too large or too deeply nested to read; try another source')
+      }
       return {
         meta: {
           ...base,

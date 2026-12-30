@@ -8,6 +8,8 @@ import type { Conversation } from '@/types'
 
 interface ConversationListProps {
   compactNewChatButton?: boolean
+  /** Called when a chat or New Chat is picked, also if it is already on screen. */
+  onOpenChat?: () => void
 }
 
 /** Height of a chat row (py-2, one title line, one timestamp line). Rows are measured once shown. */
@@ -15,7 +17,7 @@ const ROW_HEIGHT_ESTIMATE = 51
 /** The list's py-1 sits above the first row. */
 const LIST_PADDING_TOP = 4
 
-export function ConversationList({ compactNewChatButton = false }: ConversationListProps) {
+export function ConversationList({ compactNewChatButton = false, onOpenChat }: ConversationListProps) {
   const conversations = useConversationStore((s) => s.conversations)
   const activeConversationId = useConversationStore((s) => s.activeConversationId)
   const loadConversations = useConversationStore((s) => s.loadConversations)
@@ -62,6 +64,7 @@ export function ConversationList({ compactNewChatButton = false }: ConversationL
   // New Chat opens the one unsaved draft rather than saving a blank chat.
   const handleCreate = () => {
     void openDraft()
+    onOpenChat?.()
   }
 
   const handleDiscardDraft = (e: React.MouseEvent) => {
@@ -132,7 +135,10 @@ export function ConversationList({ compactNewChatButton = false }: ConversationL
 
   const renderDraftRow = () => (
     <div
-      onClick={() => setActiveConversation(null)}
+      onClick={() => {
+        void setActiveConversation(null)
+        onOpenChat?.()
+      }}
       className={cn('conversation-item group', activeConversationId === null && 'active')}
     >
       <div className="flex-1 min-w-0">
@@ -157,7 +163,11 @@ export function ConversationList({ compactNewChatButton = false }: ConversationL
 
   const renderConversationRow = (conv: Conversation) => (
     <div
-      onClick={() => setActiveConversation(conv.id)}
+      data-chat-id={conv.id}
+      onClick={() => {
+        void setActiveConversation(conv.id)
+        onOpenChat?.()
+      }}
       className={cn(
         'conversation-item group',
         activeConversationId === conv.id && 'active'

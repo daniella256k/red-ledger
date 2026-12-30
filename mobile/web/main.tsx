@@ -5,12 +5,14 @@ import App from '@/App'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { RedLedgerLogo } from '@/components/ui/RedLedgerLogo'
 import { DARK_THEME } from '@/hooks/useDarkMode'
+import { useConversationStore, useSettingsStore } from '@/store'
 import type { TurnEvent } from '@/types'
 import 'temml/dist/Temml-Local.css'
 import './mobile.css'
 import './asks'
 import { device } from './device'
 import { HostDialogs } from './HostDialogs'
+import { keepPlace } from './place'
 import { connect, onWire } from './transport'
 
 window.addEventListener('unhandledrejection', (event) => {
@@ -47,6 +49,17 @@ window.addEventListener('keydown', (event) => {
 
 window.redLedger.onTurnEvent((event: TurnEvent) => {
   if (event.type === 'started') device.keepAlive().catch(() => {})
+})
+
+// ─── The last chat and unsent text come back after Android ends the page ────
+
+const place = keepPlace(useConversationStore, localStorage)
+document.addEventListener('visibilitychange', () => { if (document.hidden) place.flush() })
+// Opening a chat also opens its workspace, which needs the settings.
+const stopWaiting = useSettingsStore.subscribe(({ settings }) => {
+  if (!settings) return
+  stopWaiting()
+  place.restore(() => window.redLedger.listConversations()).catch((err) => console.error('Could not go back to the last chat:', err))
 })
 
 // ─── Start ──────────────────────────────────────────────────────────────────

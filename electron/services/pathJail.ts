@@ -36,6 +36,7 @@ const TRAVERSAL_PATTERNS = [
 // eslint-disable-next-line no-control-regex -- intentional: rejects control chars in paths
 const CONTROL_CHARS = /[\x00-\x1F\x80-\x9F]/
 const WINDOWS_INVALID = /[<>:"|?*]/
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\s*(?:\.|$)/i
 
 /**
  * Walk every component of the path from root to target and reject symlinks.
@@ -109,6 +110,14 @@ export function resolveWorkspacePath(workspaceRoot: string, relativePath: string
     }
   }
 
+  // Windows opens these as devices, whatever folder or extension they have.
+  if (process.platform === 'win32') {
+    const device = relativePath.split(/[\\/]/).find((name) => WINDOWS_DEVICE.test(name))
+    if (device) {
+      throw new PathJailError('INVALID_INPUT', `"${device}" is a name Windows reserves for devices. Choose another name.`)
+    }
+  }
+
   // Resolve the full path
   const resolved = resolve(workspaceRoot, relativePath)
   const normalizedResolved = normalize(resolved)
@@ -119,7 +128,9 @@ export function resolveWorkspacePath(workspaceRoot: string, relativePath: string
     ? (a: string, b: string) => a.toLowerCase().startsWith(b.toLowerCase())
     : (a: string, b: string) => a.startsWith(b)
 
-  if (!compareFn(normalizedResolved, normalizedRoot + sep) && normalizedResolved !== normalizedRoot) {
+  // A drive root ("E:\") already ends with the separator.
+  const rootPrefix = normalizedRoot.endsWith(sep) ? normalizedRoot : normalizedRoot + sep
+  if (!compareFn(normalizedResolved, rootPrefix) && normalizedResolved !== normalizedRoot) {
     throw new PathJailError('PATH_TRAVERSAL', 'Path escapes workspace directory')
   }
 

@@ -138,6 +138,10 @@ function documentsChannel(): TaskChannel {
 
 useBackgroundRunners({
   search: () => channelFromWorker(new Worker(workerPath, { name: 'red-ledger-search' })),
+  pages: () => channelFromWorker(new Worker(workerPath, {
+    name: 'red-ledger-pages',
+    resourceLimits: { maxOldGenerationSizeMb: 384 }
+  })),
   math: () => channelFromWorker(new Worker(workerPath, {
     name: 'red-ledger-math',
     resourceLimits: { maxOldGenerationSizeMb: 128 }

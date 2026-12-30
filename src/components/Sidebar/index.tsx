@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MessageSquare, FolderOpen, Settings } from 'lucide-react'
 import { useSettingsStore, useUIStore } from '@/store'
 import { ConversationList } from './ConversationList'
@@ -17,7 +17,13 @@ const TABS = [
   { id: 'settings' as const, icon: Settings, label: 'Settings' }
 ]
 
-export function Sidebar() {
+interface SidebarProps {
+  onOpenChat?: () => void
+  /** Shown under Open Folder while a workspace is open. */
+  workspaceActions?: ReactNode
+}
+
+export function Sidebar({ onOpenChat, workspaceActions }: SidebarProps = {}) {
   const sidebarTab = useUIStore((s) => s.sidebarTab)
   // Runs while Settings is closed too, so the model picker under the message
   // box has the provider's list to offer.
@@ -88,8 +94,8 @@ export function Sidebar() {
 
       {/* Tab Content */}
       <div className="flex-1 overflow-hidden bg-paper mx-2 mb-2 border-x border-b border-weathered rounded-b-lg">
-        {sidebarTab === 'conversations' && <ConversationList compactNewChatButton={hideNewChatText} />}
-        {sidebarTab === 'workspace' && <WorkspaceTree compactOpenFolderButton={hideOpenFolderText} />}
+        {sidebarTab === 'conversations' && <ConversationList compactNewChatButton={hideNewChatText} onOpenChat={onOpenChat} />}
+        {sidebarTab === 'workspace' && <WorkspaceTree compactOpenFolderButton={hideOpenFolderText} actions={workspaceActions} />}
         {sidebarTab === 'settings' && <SettingsPanel providerModels={providerModels} />}
       </div>
     </div>

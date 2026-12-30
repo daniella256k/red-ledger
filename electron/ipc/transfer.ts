@@ -70,7 +70,10 @@ export function registerTransferHandlers(conversations: ConversationService): vo
     try {
       const xml = readFileSync(result.filePaths[0], 'utf-8')
       const { conversation, importedMessageCount } = await service.importFromXml(xml, async (workspacePath) => {
-        if (!existsSync(workspacePath) || !statSync(workspacePath).isDirectory()) return false
+        const isFolder = () => existsSync(workspacePath) && statSync(workspacePath).isDirectory()
+        // Even looking at a network path connects to its server, so that is asked about first.
+        const isNetworkPath = /^[\\/]{2}/.test(workspacePath)
+        if (!isNetworkPath && !isFolder()) return false
         const options = {
           type: 'question' as const,
           buttons: ['Import Without Folder', 'Use Folder'],
@@ -81,7 +84,7 @@ export function registerTransferHandlers(conversations: ConversationService): vo
           detail: `${workspacePath}\n\nThe assistant can read and change files in this folder.`
         }
         const answer = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
-        return answer.response === 1
+        return answer.response === 1 && (!isNetworkPath || isFolder())
       })
       return { ok: true, conversation, importedMessageCount } as const
     } catch (err) {

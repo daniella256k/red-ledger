@@ -345,6 +345,12 @@ describe('ConversationService search', () => {
     expect(all).toHaveBeenCalledWith('%say "hello" 100\\%%', '"say ""hello"" 100%"')
   })
 
+  it('leaves NUL characters out of the search', () => {
+    const { service, all } = searchHarness(true)
+    searchConversations.call(service, 'hel\0lo')
+    expect(all).toHaveBeenCalledWith('%hello%', '"hello"')
+  })
+
   it('falls back to LIKE for queries shorter than a trigram', () => {
     const { service, stmt, all } = searchHarness(true)
     searchConversations.call(service, 'ab')

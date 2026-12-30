@@ -125,3 +125,18 @@ describe('New Chat draft', () => {
     expect(composer().input).toBe('')
   })
 })
+
+describe('a message that could not be sent', () => {
+  it('goes back in the box of the chat it was for, before anything typed since', async () => {
+    await useConversationStore.getState().setActiveConversation('saved')
+    useConversationStore.getState().setComposerInput('typed since')
+    useConversationStore.getState().restoreComposer('saved', { input: 'not sent', attachments: [attachment] })
+    expect(composer()).toEqual({ input: 'not sent\ntyped since', attachments: [attachment] })
+  })
+
+  it('stays out of other chats', async () => {
+    await useConversationStore.getState().setActiveConversation('saved')
+    useConversationStore.getState().restoreComposer('another', { input: 'not sent', attachments: [] })
+    expect(composer().input).toBe('')
+  })
+})

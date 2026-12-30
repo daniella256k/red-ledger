@@ -70,7 +70,7 @@ function FolderDialog({ dialog, onAnswer }: {
       <div className="space-y-1">
         <h3 className="text-sm font-semibold text-soft-charcoal">Workspace folder</h3>
         <p className="text-xs leading-relaxed text-soft-charcoal/60">
-          Workspaces are kept inside the app. Use Add files in the menu to copy files in, and Share to send them out.
+          Workspaces are kept inside the app. Use Add files in the Workspace tab to copy files in, and Share to send them out.
         </p>
       </div>
       {dialog.folders.length > 0 && (

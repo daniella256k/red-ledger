@@ -30,8 +30,8 @@ interface SvgViewerProps {
 
 /**
  * A drawing enlarged to fill the window. Click a spot to zoom in on it and
- * click again to fit the window; the wheel zooms around the pointer and
- * dragging moves a zoomed drawing. Escape, the close button or a click
+ * click again to fit the window; the wheel or a pinch zooms around the pointer
+ * and dragging moves a zoomed drawing. Escape, the close button or a click
  * outside the drawing closes it. An SVG is redrawn at each size, so it stays
  * sharp however far in.
  */
@@ -40,6 +40,8 @@ export function SvgViewer({ prepared, title, onClose }: SvgViewerProps) {
   const [view, setView] = useState<View>(FITTED)
   const [dragging, setDragging] = useState(false)
   const press = useRef<{ x: number; y: number; viewX: number; viewY: number; moved: boolean } | null>(null)
+  /** Where each finger is, for a pinch. */
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
 
   useEffect(() => {
     const onResize = () => setWindowSize({ width: window.innerWidth, height: window.innerHeight })
@@ -117,9 +119,24 @@ export function SvgViewer({ prepared, title, onClose }: SvgViewerProps) {
         onPointerDown={(event) => {
           if (event.button !== 0) return
           event.currentTarget.setPointerCapture(event.pointerId)
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+          if (pointers.current.size > 1) {
+            press.current = null
+            setDragging(false)
+            return
+          }
           press.current = { x: event.clientX, y: event.clientY, viewX: current.x, viewY: current.y, moved: false }
         }}
         onPointerMove={(event) => {
+          const from = pointers.current.get(event.pointerId)
+          if (from && pointers.current.size === 2) {
+            const other = [...pointers.current].find(([id]) => id !== event.pointerId)![1]
+            const before = Math.hypot(from.x - other.x, from.y - other.y)
+            const after = Math.hypot(event.clientX - other.x, event.clientY - other.y)
+            pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+            if (before > 0) zoomAt(current.zoom * (after / before), (event.clientX + other.x) / 2, (event.clientY + other.y) / 2)
+            return
+          }
           const start = press.current
           if (!start) return
           const dx = event.clientX - start.x
@@ -131,6 +148,7 @@ export function SvgViewer({ prepared, title, onClose }: SvgViewerProps) {
           setView(clamp({ zoom: current.zoom, x: start.viewX + dx, y: start.viewY + dy }))
         }}
         onPointerUp={(event) => {
+          pointers.current.delete(event.pointerId)
           const start = press.current
           press.current = null
           setDragging(false)
@@ -138,7 +156,8 @@ export function SvgViewer({ prepared, title, onClose }: SvgViewerProps) {
           if (zoomed) setView(FITTED)
           else zoomAt(CLICK_ZOOM, event.clientX, event.clientY)
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(event) => {
+          pointers.current.delete(event.pointerId)
           press.current = null
           setDragging(false)
         }}

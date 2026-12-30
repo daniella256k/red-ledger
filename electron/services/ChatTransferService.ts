@@ -116,32 +116,38 @@ export class ChatTransferService {
       workspacePath
     })
 
-    // Files with message ids (version 2) keep their branches. Older files, and
-    // messages whose parent isn't in the file, continue the previous message.
-    const importedIds = new Map<string, string>()
-    for (const message of parsed.messages) {
-      const parentId = message.parentId === undefined
-        ? undefined
-        : message.parentId === null ? null : importedIds.get(message.parentId)
-      const created = this.conversations.createMessage({
-        conversationId: conversation.id,
-        role: message.role,
-        content: message.content,
-        attachments: message.attachments,
-        thinking: message.thinking,
-        toolCalls: message.toolCalls,
-        ...(message.cost ? { cost: message.cost } : {}),
-        parentId
-      })
-      if (message.id) importedIds.set(message.id, created.id)
-      for (const image of message.toolImages ?? []) {
-        this.conversations.storeMessageImage(created.id, image.data, image.mimeType)
+    try {
+      // Files with message ids (version 2) keep their branches. Older files, and
+      // messages whose parent isn't in the file, continue the previous message.
+      const importedIds = new Map<string, string>()
+      for (const message of parsed.messages) {
+        const parentId = message.parentId === undefined
+          ? undefined
+          : message.parentId === null ? null : importedIds.get(message.parentId)
+        const created = this.conversations.createMessage({
+          conversationId: conversation.id,
+          role: message.role,
+          content: message.content,
+          attachments: message.attachments,
+          thinking: message.thinking,
+          toolCalls: message.toolCalls,
+          ...(message.cost ? { cost: message.cost } : {}),
+          parentId
+        })
+        if (message.id) importedIds.set(message.id, created.id)
+        for (const image of message.toolImages ?? []) {
+          this.conversations.storeMessageImage(created.id, image.data, image.mimeType)
+        }
       }
-    }
 
-    const activeMessageId = parsed.activeMessageId && importedIds.get(parsed.activeMessageId)
-    if (activeMessageId) {
-      this.conversations.selectBranch(conversation.id, activeMessageId, { exact: true })
+      const activeMessageId = parsed.activeMessageId && importedIds.get(parsed.activeMessageId)
+      if (activeMessageId) {
+        this.conversations.selectBranch(conversation.id, activeMessageId, { exact: true })
+      }
+    } catch (err) {
+      // All or nothing: no half a chat left in the list.
+      this.conversations.deleteConversation(conversation.id)
+      throw err
     }
 
     return {

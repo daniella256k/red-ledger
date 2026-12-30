@@ -199,7 +199,8 @@ export class ConversationService {
     { name: 'message tree', run: () => this.addMessageTree() },
     { name: 'file history', run: () => FileHistoryStore.createSchema(this.db) },
     { name: 'reply reasoning', run: () => this.addReplyReasoningColumn() },
-    { name: 'reply cost', run: () => this.addCostColumns() }
+    { name: 'reply cost', run: () => this.addCostColumns() },
+    { name: 'file moves', run: () => FileHistoryStore.addMovedFromColumn(this.db) }
   ]
 
   /** The schema version this build writes (see `migrations`). */
@@ -618,7 +619,8 @@ export class ConversationService {
   }
 
   searchConversations(query: string): Conversation[] {
-    const trimmed = query.trim()
+    // A NUL character ends SQLite's text early, which breaks the search phrase.
+    const trimmed = query.replaceAll('\0', '').trim()
     if (trimmed.length === 0) return this.listConversations()
 
     const escaped = trimmed.replace(/[\\%_]/g, (ch) => `\\${ch}`)

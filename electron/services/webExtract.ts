@@ -38,8 +38,20 @@ const PAGE_CHROME_SELECTOR = [
 type Doc = Document
 type El = Element
 
+/**
+ * HTML lets a page leave out its <html>, <head> and <body> tags, and browsers
+ * put them back. linkedom doesn't: without a <body> tag the body is empty. So
+ * the page is wrapped in one, and what belongs in the head moved there.
+ */
 function parse(html: string): Doc {
-  return parseHTML(html).document as unknown as Doc
+  if (/<body[\s>]/i.test(html)) return parseHTML(html).document as unknown as Doc
+
+  const content = html.replace(/<!doctype[^>]*>|<\/?(?:html|head)(?:\s[^>]*)?>/gi, '')
+  const doc = parseHTML(`<!doctype html><html><head></head><body>${content}</body></html>`).document as unknown as Doc
+  for (const node of [...doc.querySelectorAll('title, meta, base')]) {
+    if (!node.closest('svg')) doc.head.appendChild(node)
+  }
+  return doc
 }
 
 function clean(text: string | null | undefined): string | undefined {

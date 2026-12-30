@@ -1,5 +1,6 @@
 import { createReadStream } from 'fs'
 import { createInterface } from 'readline'
+import { wholeCharacterEnd } from '../textCut'
 
 /**
  * Paging for read_file so a large file can't flood the model's context.
@@ -68,7 +69,7 @@ class PageBuilder {
         return
       }
       // A single enormous line (minified code, data dumps): clip it.
-      line = line.slice(0, READ_FILE_MAX_CHARS)
+      line = line.slice(0, wholeCharacterEnd(line, READ_FILE_MAX_CHARS))
       this.clippedLine = true
     }
 

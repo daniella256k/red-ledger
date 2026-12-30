@@ -1,7 +1,9 @@
-import { grepWorkspace, type GrepMatch, type GrepOptions } from '../services/grep'
+import { grepWorkspace, type GrepOptions, type GrepResult } from '../services/grep'
 import { extractDocumentText } from '../services/DocumentTextService'
 import { parseAttachmentPaths } from '../services/AttachmentService'
 import { sliceTextFile, type FileSlice, type SliceOptions } from '../lib/tools/fileSlice'
+import { extractHtmlPage, type ExtractedPage } from '../services/webExtract'
+import { extractPdfTextFromBuffer } from '../services/PdfAttachmentService'
 import { calculate, type CalculateOptions, type CalculateResult } from '../services/calculator'
 import type { AttachmentParseResult } from '../../src/types'
 
@@ -9,11 +11,12 @@ import type { AttachmentParseResult } from '../../src/types'
  * Work too heavy for the main process, where it would hold up every other
  * chat, the window's requests and IPC: searching a workspace, pulling the
  * text out of PDFs, Word files and spreadsheets, paging through very large
- * text files, and the calculate tool's math (which may never end).Each takes and returns plain data, so it can run in a
- * worker thread (taskWorker.ts) or, when there is none (tests), inline.
+ * text files, reading fetched web pages and PDFs, and the calculate tool's
+ * math (which may never end). Each takes and returns plain data, so it can run
+ * in a worker thread (taskWorker.ts) or, when there is none (tests), inline.
  */
 export const backgroundTasks = {
-  grep: (payload: { workspaceRoot: string; options: GrepOptions }): GrepMatch[] =>
+  grep: (payload: { workspaceRoot: string; options: GrepOptions }): GrepResult =>
     grepWorkspace(payload.workspaceRoot, payload.options),
 
   extractDocument: (payload: { filePath: string }): Promise<string | null> =>
@@ -24,6 +27,12 @@ export const backgroundTasks = {
 
   sliceTextFile: (payload: { filePath: string; options: SliceOptions }): Promise<FileSlice> =>
     sliceTextFile(payload.filePath, payload.options),
+
+  extractPdf: (payload: { data: Uint8Array }): Promise<string> =>
+    extractPdfTextFromBuffer(payload.data),
+
+  extractWebPage: (payload: { html: string; url: string }): ExtractedPage =>
+    extractHtmlPage(payload.html, payload.url),
 
   calculate: (payload: { expression: string; options: CalculateOptions }): CalculateResult =>
     calculate(payload.expression, payload.options)
