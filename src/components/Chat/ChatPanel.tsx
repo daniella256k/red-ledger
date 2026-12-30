@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { describeFailedAttachments } from '@/lib/attachments'
 import { formatError } from '@/lib/errors'
 import { DEFAULT_CHAT_TITLE } from '@/lib/chatTitle'
 import { APP_NAME } from '@/lib/appInfo'
@@ -8,14 +9,6 @@ import { useStreaming } from '@/hooks/useStreaming'
 import { MessageList } from './MessageList'
 import { ChatInput } from './ChatInput'
 import { ChatInfoPopover } from './ChatInfoPopover'
-
-const MAX_FAILED_NAMES_IN_TOAST = 3
-
-function describeFailedAttachments(failed: string[]): string {
-  const shown = failed.slice(0, MAX_FAILED_NAMES_IN_TOAST).join(', ')
-  const extra = failed.length - MAX_FAILED_NAMES_IN_TOAST
-  return `Could not attach ${shown}${extra > 0 ? ` and ${extra} more` : ''}.`
-}
 
 function hasFileDragPayload(event: React.DragEvent): boolean {
   return Array.from(event.dataTransfer.types).includes('Files')

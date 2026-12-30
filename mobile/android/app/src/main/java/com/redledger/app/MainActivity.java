@@ -1,5 +1,6 @@
 package com.redledger.app;
 
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.system.ErrnoException;
@@ -29,6 +30,8 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         prepareNode();
         registerPlugin(HostPlugin.class);
+        // Made anew by Android: what it was first opened with, such as a share, has been dealt with.
+        if (savedInstanceState != null) setIntent(new Intent(Intent.ACTION_MAIN));
         super.onCreate(savedInstanceState);
         if (bridge == null) return;
         bridge.setWebViewClient(new PageClient(bridge));

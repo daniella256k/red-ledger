@@ -240,6 +240,32 @@
     @apply ml-auto bg-base-200 text-base-content;
   }
 
+  /* Room to rewrite the message, however short it was. */
+  .message-bubble.user.is-editing {
+    @apply w-full p-2.5;
+  }
+
+  .message-edit-button {
+    @apply h-9 min-h-9 min-w-[88px] text-[13px];
+  }
+
+  /* A photo in a message; several share rows at a smaller size. */
+  .message-photo {
+    @apply block max-h-[260px] max-w-[min(100%,320px)] rounded-[10px] bg-base-100 object-contain;
+  }
+
+  .is-several > .message-photo {
+    @apply max-h-[130px] max-w-[200px];
+  }
+
+  .composer-photo-remove {
+    @apply absolute -right-1.5 -top-1.5 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-soft-charcoal text-paper;
+  }
+
+  .composer-file-remove {
+    @apply -my-1 flex items-center self-stretch pr-2 pl-0.5 transition-colors hover:text-rca-red;
+  }
+
   .message-bubble.assistant {
     @apply mr-auto bg-base-100 border border-weathered text-base-content;
   }
@@ -574,6 +600,11 @@
 }
 
 ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Where two scrollbars meet: white unless told otherwise. */
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 

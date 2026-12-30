@@ -4,7 +4,12 @@ Red Ledger is now on Android, as a mobile-sized surprise. This is also the last 
 
 Changelog:
 - Android app: the same chats, tools and context profiles, with a layout made for phones
+- share photos, files, links and text to Red Ledger from other Android apps
+- on Android, attach from your photos, the camera or files; HEIC and very large photos are converted to fit
 - audio attachments, for models that take audio
+- new message box: full-width text, with the controls in one row underneath
+- you can type your next message while a reply is still running
+- attached photos show as pictures, and editing a message has a wider box
 - new model picker: favorites and recent models first, then every model by maker
 - messages that fail to send go back in the box, attachments included
 - errors partway through a reply are shown, and long rate-limit waits say so

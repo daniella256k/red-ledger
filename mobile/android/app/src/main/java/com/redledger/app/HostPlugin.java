@@ -10,9 +10,12 @@ import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
+import androidx.activity.result.PickVisualMediaRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -32,7 +35,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -47,6 +52,10 @@ import java.util.concurrent.Executors;
 public class HostPlugin extends Plugin {
 
     private static final long MAX_PICKED_BYTES = 256L * 1024 * 1024;
+    private static final int MAX_PHOTOS = 20;
+
+    /** Waits here until the page asks for it. Kept when Android makes the app's screen anew. */
+    private static Shared shared;
 
     private final ExecutorService files = Executors.newSingleThreadExecutor();
     private HiddenPages pages;
@@ -63,6 +72,40 @@ public class HostPlugin extends Plugin {
         files.shutdown();
     }
 
+    // ─── Shared from other apps ─────────────────────────────────────────────
+
+    /** Also called for the intent the app was started with. */
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        Shared arrived = Shared.from(getContext(), intent);
+        if (arrived == null) return;
+        shared = arrived;
+        notifyListeners("shared", new JSObject());
+    }
+
+    @PluginMethod
+    public void isShareWaiting(PluginCall call) {
+        getActivity().runOnUiThread(() -> call.resolve(new JSObject().put("waiting", shared != null)));
+    }
+
+    @PluginMethod
+    public void takeShared(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            Shared taken = shared;
+            shared = null;
+            if (taken == null) {
+                call.resolve(new JSObject().put("paths", new JSArray()).put("failed", new JSArray()).put("text", ""));
+                return;
+            }
+            inBackground(call, () -> {
+                JSArray failed = new JSArray();
+                if (taken.leftOut > 0) failed.put(taken.leftOut + " of the files (" + taken.files.size() + " at a time)");
+                call.resolve(copyForChat(taken.files, failed).put("text", taken.text));
+            });
+        });
+    }
+
     // ─── Files ──────────────────────────────────────────────────────────────
 
     @PluginMethod
@@ -72,6 +115,16 @@ public class HostPlugin extends Plugin {
             .setType("*/*")
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, call.getBoolean("multiple", false));
         startActivityForResult(call, intent, "filesPicked");
+    }
+
+    /** Android's own photo picker, which shows the photos without giving the app access to them all. */
+    @PluginMethod
+    public void pickPhotos(PluginCall call) {
+        PickVisualMediaRequest photos = new PickVisualMediaRequest.Builder()
+            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
+            .build();
+        call.getData().put("forChat", true);
+        startActivityForResult(call, new ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS).createIntent(getContext(), photos), "filesPicked");
     }
 
     @ActivityCallback
@@ -88,17 +141,75 @@ public class HostPlugin extends Plugin {
             }
         }
         inBackground(call, () -> {
+            if (call.getBoolean("forChat", false)) {
+                call.resolve(copyForChat(picked, new JSArray()));
+                return;
+            }
             JSArray paths = new JSArray();
             for (Uri uri : picked) paths.put(copyIn(uri).getAbsolutePath());
-            call.resolve(new JSObject().put("paths", paths));
+            call.resolve(new JSObject().put("paths", paths).put("failed", new JSArray()));
         });
     }
 
-    /** Copies a picked file into the app's cache, each in a folder of its own so names are kept. */
-    private File copyIn(Uri uri) throws IOException {
+    /** The phone's camera app takes the picture, so this app needs no camera permission. */
+    @PluginMethod
+    public void takePhoto(PluginCall call) {
+        File folder = new File(getContext().getCacheDir(), "camera");
+        folder.mkdirs();
+        File photo = new File(folder, "photo-" + new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.ROOT).format(new Date()) + ".jpg");
+        Uri target = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", photo);
+        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(MediaStore.EXTRA_OUTPUT, target)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setClipData(ClipData.newRawUri(null, target));
+        call.getData().put("photo", photo.getAbsolutePath());
+        try {
+            startActivityForResult(call, intent, "photoTaken");
+        } catch (ActivityNotFoundException err) {
+            call.reject("No camera app was found on this phone");
+        }
+    }
+
+    @ActivityCallback
+    private void photoTaken(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        File photo = new File(call.getString("photo", ""));
+        inBackground(call, () -> {
+            JSArray paths = new JSArray();
+            if (result.getResultCode() == Activity.RESULT_OK && photo.length() > 0) {
+                File file = new File(importFolder(), photo.getName());
+                Files.move(photo.toPath(), file.toPath());
+                paths.put(Photos.ready(file).getAbsolutePath());
+            } else {
+                Files.deleteIfExists(photo.toPath());
+            }
+            call.resolve(new JSObject().put("paths", paths).put("failed", new JSArray()));
+        });
+    }
+
+    /** Copies files in for the chat, with photos made ready to send. One that fails doesn't stop the others. */
+    private JSObject copyForChat(List<Uri> uris, JSArray failed) {
+        JSArray paths = new JSArray();
+        for (Uri uri : uris) {
+            try {
+                paths.put(Photos.ready(copyIn(uri)).getAbsolutePath());
+            } catch (IOException | RuntimeException err) {
+                failed.put(err.getMessage() == null ? "a file (could not be read)" : "a file (" + err.getMessage() + ")");
+            }
+        }
+        return new JSObject().put("paths", paths).put("failed", failed);
+    }
+
+    /** A folder of its own for each file, so names are kept. */
+    private File importFolder() throws IOException {
         File folder = new File(getContext().getCacheDir(), "imports/" + UUID.randomUUID());
         if (!folder.mkdirs()) throw new IOException("No room for the file");
-        File file = new File(folder, pickedName(uri));
+        return folder;
+    }
+
+    /** Copies a picked or shared file into the app's cache. */
+    private File copyIn(Uri uri) throws IOException {
+        File file = new File(importFolder(), pickedName(uri));
         try (InputStream input = getContext().getContentResolver().openInputStream(uri); OutputStream output = Files.newOutputStream(file.toPath())) {
             if (input == null) throw new IOException("The file could not be opened");
             byte[] buffer = new byte[64 * 1024];
@@ -122,7 +233,13 @@ public class HostPlugin extends Plugin {
         // Another app chose this name: a plain file name only, never a path.
         name = name == null ? "" : name.replaceAll("[\\p{Cntrl}<>:\"/\\\\|?*]", "_").replaceAll("^\\.+", "").trim();
         if (name.length() > 120) name = name.substring(name.length() - 120);
-        return name.isEmpty() ? "file" : name;
+        if (name.isEmpty()) name = "file";
+        if (name.indexOf('.') < 0) {
+            // What the file is goes by its name's ending, which some apps leave off.
+            String extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(getContext().getContentResolver().getType(uri));
+            if (extension != null) name += "." + extension;
+        }
+        return name;
     }
 
     @PluginMethod

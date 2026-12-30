@@ -19,25 +19,34 @@ function buildTooltip(usage: ContextUsage, ratio: number | null): string {
   return lines.join('\n')
 }
 
+/** Radius of the ring; its length is 2 * pi * this. */
+const RING_RADIUS = 8
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+
 /**
- * A bare bar under the message box: how full the model's context window was
- * at the end of this chat's last reply. The numbers are in its tooltip.
+ * A small ring under the message box: how full the model's context window was
+ * at the end of this chat's last reply. The numbers are in its tooltip. It is
+ * empty until a chat has a reply.
  */
-export function ContextMeter({ usage }: { usage: ContextUsage }) {
-  const ratio = contextRatio(usage)
+export function ContextMeter({ usage }: { usage: ContextUsage | null }) {
+  const ratio = usage && contextRatio(usage)
   const isNearLimit = ratio !== null && ratio >= CONTEXT_WARNING_RATIO
-  const tooltip = buildTooltip(usage, ratio)
+  const tooltip = usage ? buildTooltip(usage, ratio) : 'Shows how full the context window is, once this chat has a reply.'
 
   return (
-    <div className="shrink-0 py-1.5 cursor-default" title={tooltip} aria-label={tooltip} role="img" data-help>
-      <div className="h-1 w-16 rounded-full bg-weathered/60 overflow-hidden">
+    <div className="shrink-0 cursor-default" title={tooltip} aria-label={tooltip} role="img" data-help>
+      <svg viewBox="0 0 20 20" className="block h-5 w-5 -rotate-90" fill="none" strokeWidth={3} aria-hidden>
+        <circle cx={10} cy={10} r={RING_RADIUS} className="stroke-soft-charcoal/15" />
         {ratio !== null && (
-          <div
-            className={`h-full rounded-full ${isNearLimit ? 'bg-rca-red/70' : 'bg-soft-charcoal/30'}`}
-            style={{ width: `${Math.max(ratio * 100, 2)}%` }}
+          <circle
+            cx={10}
+            cy={10}
+            r={RING_RADIUS}
+            className={isNearLimit ? 'stroke-rca-red' : 'stroke-soft-charcoal/55'}
+            strokeDasharray={`${Math.min(1, Math.max(ratio, 0.02)) * RING_LENGTH} ${RING_LENGTH}`}
           />
         )}
-      </div>
+      </svg>
     </div>
   )
 }

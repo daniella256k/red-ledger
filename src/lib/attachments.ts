@@ -59,6 +59,14 @@ export function audioBytes(attachments: Attachment[] | undefined): number {
   return total
 }
 
+const MAX_FAILED_NAMES = 3
+
+/** What a message says about files that could not be attached, each given as "name (reason)". */
+export function describeFailedAttachments(failed: string[]): string {
+  const extra = failed.length - MAX_FAILED_NAMES
+  return `Could not attach ${failed.slice(0, MAX_FAILED_NAMES).join(', ')}${extra > 0 ? ` and ${extra} more` : ''}.`
+}
+
 /**
  * Saved images are served to the page from the database by the main process,
  * at rl-blob://<sha256>, instead of travelling over IPC as base64 text.

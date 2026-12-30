@@ -24,6 +24,24 @@ function openPage() {
 beforeEach(() => { kept = null })
 
 describe('coming back to the app', () => {
+  it('leaves the last chat closed when something was shared, and keeps all unsent text', async () => {
+    const first = openPage()
+    await first.restore(chats)
+    await first.open('a')
+    first.type('half a question')
+    await first.open(null)
+    first.store.setState({ draft: { ...EMPTY, input: 'a new idea', profileId: null } })
+    await first.open('a')
+    first.flush()
+
+    const second = openPage()
+    await second.restore(chats, { openLast: false })
+    expect(second.store.getState().activeConversationId).toBeNull()
+    expect(second.store.getState().draft?.input).toBe('a new idea')
+    await second.open('a')
+    expect(second.store.getState().chatComposer.input).toBe('half a question')
+  })
+
   it('opens the last chat with its unsent text', async () => {
     const first = openPage()
     await first.restore(chats)

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { IPC_CHANNELS } from './channels'
-import type { Conversation, Message, Settings, TurnEvent } from '@red-ledger/src/types'
+import type { AttachmentParseResult, Conversation, Message, Settings, TurnEvent } from '@red-ledger/src/types'
 import { startBackend } from '../dev/backend.mjs'
 import { startFakeAi } from '../dev/fake-ai.mjs'
 import { minimalPdf } from '../dev/minimal-pdf.mjs'
@@ -133,16 +133,27 @@ describe('backend without Electron', () => {
     await client.invoke('settings:save', { ...settings, strictMode: false })
   })
 
-  it('reads a PDF, more than once', async () => {
-    const picked = join(folder, 'cache', 'imports', 'one')
-    mkdirSync(picked, { recursive: true })
-    writeFileSync(join(picked, 'ledger.pdf'), minimalPdf('Quarterly ledger'))
-    client.answers.pickFiles = () => [join(picked, 'ledger.pdf')]
+  it('reads files copied in for the chat, then deletes the copies', async () => {
     for (let round = 0; round < 2; round++) {
-      const attachments = await client.invoke<{ type: string; content?: string }[]>('dialog:openAttachmentFiles')
-      expect(attachments).toHaveLength(1)
-      expect(JSON.stringify(attachments)).toContain('Quarterly ledger')
+      const picked = join(folder, 'cache', 'imports', `pdf-${round}`)
+      mkdirSync(picked, { recursive: true })
+      writeFileSync(join(picked, 'ledger.pdf'), minimalPdf('Quarterly ledger'))
+      const result = await client.invoke<AttachmentParseResult>('attachment:parseFiles', [join(picked, 'ledger.pdf')])
+      expect(result.failed).toEqual([])
+      expect(result.attachments).toHaveLength(1)
+      expect(JSON.stringify(result.attachments)).toContain('Quarterly ledger')
+      expect(existsSync(picked)).toBe(false)
     }
+  })
+
+  it('attaches none of the app\'s own files', async () => {
+    mkdirSync(join(folder, 'cache', 'imports', 'x'), { recursive: true })
+    const own = join(folder, 'cache', 'private.txt')
+    writeFileSync(own, 'private')
+    for (const path of [own, join(folder, 'cache', 'imports', 'x', '..', '..', 'private.txt'), join(folder, 'cache', 'imports', 'x'), 7]) {
+      expect(await client.invoke('attachment:parseFiles', [path])).toEqual({ attachments: [], failed: [] })
+    }
+    expect(readFileSync(own, 'utf-8')).toBe('private')
   })
 
   it('exports a chat through Android, and says so when the user backs out', async () => {

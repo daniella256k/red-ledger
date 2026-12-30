@@ -1,6 +1,6 @@
 import { useMemo, useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight, ChevronUp, FoldVertical, Paperclip } from 'lucide-react'
-import type { MediaAttachment, Message, ToolCall } from '@/types'
+import type { Attachment, ImageAttachment, MediaAttachment, Message, ToolCall } from '@/types'
 import { ToolCallBurst } from './ToolCallBurst'
 import { SvgFigure } from './SvgFigure'
 import { ImageFigure } from './ImageFigure'
@@ -87,8 +87,8 @@ function AttachmentMedia({ media }: { media: MediaAttachment }) {
     <img
       src={src}
       alt={media.name}
-      className="block max-w-full max-h-[260px] rounded-sm border border-weathered object-contain bg-base-100"
-      loading="lazy"
+      title={media.name}
+      className="message-photo"
     />
   )
 }
@@ -426,9 +426,13 @@ export function MessageBubble({
 
   if (message.role === 'user') {
     const { text, textParts, attachments } = userParts!
+    // Photos are shown; every other file is a name to open.
+    const photos = attachments.filter((a): a is ImageAttachment => a.kind === 'image')
+    const files = attachments.filter((a): a is Exclude<Attachment, ImageAttachment> => a.kind !== 'image')
+    const hasText = isEditing || Boolean(text && text !== '(see attached files)')
     return (
       <div className="message-row group flex flex-col items-end">
-        <div className="message-bubble user">
+        <div className={`message-bubble user ${isEditing ? 'is-editing' : ''}`}>
           {isEditing ? (
             <>
               <textarea
@@ -440,12 +444,12 @@ export function MessageBubble({
                 rows={3}
                 className="textarea w-full bg-base-100/70 text-sm resize-none min-h-[84px] max-h-[220px] leading-relaxed focus:outline-hidden focus:border-weathered"
               />
-              <div className="mt-2 flex items-center justify-end gap-1.5">
+              <div className="mt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={closeEditMode}
                   disabled={isSubmittingEdit}
-                  className="btn btn-ghost btn-xs h-7 min-h-[28px]"
+                  className="message-edit-button btn btn-outline border-soft-charcoal/25"
                 >
                   Cancel
                 </button>
@@ -453,7 +457,7 @@ export function MessageBubble({
                   type="button"
                   onClick={() => { void handleEditSubmit() }}
                   disabled={isSubmittingEdit || (!editingText.trim() && attachments.length === 0)}
-                  className="btn btn-primary btn-xs h-7 min-h-[28px]"
+                  className="message-edit-button btn btn-primary"
                 >
                   {isSubmittingEdit ? 'Resending...' : 'Resend'}
                 </button>
@@ -474,9 +478,14 @@ export function MessageBubble({
               </div>
             )
           )}
-          {attachments.length > 0 && (
-            <div className={`flex flex-col gap-1 ${text && text !== '(see attached files)' ? 'mt-2' : ''}`}>
-              {attachments.map((a, i) => (
+          {photos.length > 0 && (
+            <div className={`flex flex-wrap gap-2 ${photos.length > 1 ? 'is-several' : ''} ${hasText ? 'mt-2' : ''}`}>
+              {photos.map((photo, i) => <AttachmentMedia key={i} media={photo} />)}
+            </div>
+          )}
+          {files.length > 0 && (
+            <div className={`flex flex-col gap-1 ${hasText || photos.length > 0 ? 'mt-2' : ''}`}>
+              {files.map((a, i) => (
                 <details key={i} className="group/attach">
                   <summary className="inline-flex items-center gap-1.5 cursor-pointer text-xs text-soft-charcoal/60 hover:text-soft-charcoal select-none list-none [&::-webkit-details-marker]:hidden">
                     <Paperclip size={11} className="shrink-0" />

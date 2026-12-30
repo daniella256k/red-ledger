@@ -1,8 +1,9 @@
-import { useRef, useCallback, useLayoutEffect } from 'react'
-import { Send, Square, Paperclip, X, FoldVertical } from 'lucide-react'
+import { useRef, useCallback, useEffect, useLayoutEffect } from 'react'
+import { Send, Square, Plus, FoldVertical } from 'lucide-react'
 import { useConversationStore, useSettingsStore, useUIStore } from '@/store'
 import { selectComposer } from '@/store/conversationStore'
 import type { useStreaming } from '@/hooks/useStreaming'
+import { ComposerAttachments } from './ComposerAttachments'
 import { ContextMeter } from './ContextMeter'
 import { ModelPicker } from './ModelPicker'
 import type { ImageAttachment, ImageAttachmentMimeType } from '@/types'
@@ -97,6 +98,11 @@ async function toClipboardImageAttachment(
   }
 }
 
+/** Send takes Stop's place when a reply ends; a click this soon after was meant for Stop. */
+const STOP_TO_SEND_MS = 600
+
+const ROUND_BUTTON = 'btn h-10 min-h-10 w-10 min-w-10 shrink-0 rounded-full p-0'
+
 interface ChatInputProps {
   streaming: ReturnType<typeof useStreaming>
 }
@@ -121,6 +127,7 @@ export function ChatInput({ streaming }: ChatInputProps) {
   )
   const createConversation = useConversationStore((s) => s.createConversation)
   const isCreatingConversationRef = useRef(false)
+  const replyEndedAtRef = useRef(-Infinity)
   const settings = useSettingsStore((s) => s.settings)
   const workspacePath = useUIStore((s) => s.workspacePath)
   const addToast = useUIStore((s) => s.addToast)
@@ -140,7 +147,7 @@ export function ChatInput({ streaming }: ChatInputProps) {
 
   const handlePaste = useCallback((event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const imageFiles = getClipboardImageFiles(event)
-    if (imageFiles.length === 0 || !settings || isStreaming) return
+    if (imageFiles.length === 0 || !settings) return
 
     const timestamp = Date.now()
 
@@ -161,7 +168,7 @@ export function ChatInput({ streaming }: ChatInputProps) {
         })
       }
     })()
-  }, [addToast, isStreaming, onAddAttachments, settings])
+  }, [addToast, onAddAttachments, settings])
 
   const handleSend = useCallback(async () => {
     const content = input.trim()
@@ -187,10 +194,21 @@ export function ChatInput({ streaming }: ChatInputProps) {
     await sendMessage(content, pending)
   }, [input, attachments, activeConversationId, createConversation, workspacePath, settings, isStreaming, onClearAttachments, sendMessage])
 
+  useEffect(() => {
+    if (!isStreaming) return
+    return () => { replyEndedAtRef.current = performance.now() }
+  }, [isStreaming])
+
+  const handleSendClick = () => {
+    if (performance.now() - replyEndedAtRef.current < STOP_TO_SEND_MS) return
+    void handleSend()
+  }
+
+  // The next message can be written while a reply is running; Enter then waits for the reply's end.
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      handleSend()
+      void handleSend()
     }
   }
 
@@ -210,30 +228,10 @@ export function ChatInput({ streaming }: ChatInputProps) {
   const isDisabled = !settings
 
   return (
-    <div className="relative border-t border-weathered bg-paper-stack/30 px-4 py-3">
-      {/* Attachment pills */}
-      {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mb-2">
-          {attachments.map((a, i) => (
-            <span
-              key={i}
-              className="inline-flex items-center gap-1 px-2 py-0.5 bg-base-100 border border-weathered rounded-sm text-xs text-soft-charcoal"
-            >
-              <Paperclip size={10} className="shrink-0 text-soft-charcoal/40" />
-              <span className="truncate max-w-[150px]">{a.name}</span>
-              <button
-                onClick={() => onRemoveAttachment(i)}
-                className="ml-0.5 hover:text-rca-red transition-colors"
-                title="Remove"
-              >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
+    <div className={`chat-input relative px-4 pt-1 pb-3 ${isStreaming ? 'is-busy' : ''}`}>
+      <div className="composer rounded-[20px] border border-weathered bg-base-100 p-2 shadow-xs">
+        <ComposerAttachments attachments={attachments} onRemove={onRemoveAttachment} />
 
-      <div className="flex items-end gap-2">
         <textarea
           ref={textareaRef}
           value={input}
@@ -244,65 +242,69 @@ export function ChatInput({ streaming }: ChatInputProps) {
             isDisabled
               ? 'Loading settings...'
               : isStreaming
-                ? (isCompacting ? 'Summarizing the chat...' : 'Generating response...')
+                ? (isCompacting ? 'Summarizing the chat...' : 'Type your next message...')
                 : activeConversationId
                   ? 'Type a message... (Enter to send)'
                   : 'Start a new conversation... (Enter to send)'
           }
-          disabled={isDisabled || isStreaming}
+          disabled={isDisabled}
           rows={1}
-          className="textarea flex-1 resize-none overflow-y-hidden text-sm min-h-[40px] max-h-[200px] leading-relaxed focus:outline-hidden focus:border-weathered"
+          aria-label="Message"
+          className="block min-h-[30px] max-h-[200px] w-full resize-none overflow-y-hidden bg-transparent px-2 py-1 text-sm leading-relaxed text-soft-charcoal placeholder:text-soft-charcoal/40 focus:outline-hidden"
         />
 
-        {isStreaming ? (
-          <button
-            onClick={cancel}
-            className="btn btn-error btn-sm h-10 w-10 min-w-[40px] p-0 shrink-0"
-            title="Cancel"
-          >
-            <Square size={14} />
-          </button>
-        ) : (
-          <>
+        <div className="composer-controls mt-1.5 flex h-10 items-center gap-3 pl-1.5 text-xs text-soft-charcoal/40">
+          <ContextMeter usage={contextUsage} />
+          <ModelPicker />
+          {canCompact && !isStreaming && (
             <button
-              onClick={handleAttach}
+              type="button"
+              onClick={() => { void compact() }}
+              className="composer-compact inline-flex shrink-0 items-center gap-1 text-soft-charcoal/50 hover:text-soft-charcoal transition-colors"
+              title={COMPACT_HELP}
+            >
+              <FoldVertical size={12} />
+              <span>Compact</span>
+            </button>
+          )}
+
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => { void handleAttach() }}
               disabled={isDisabled}
-              className="btn btn-ghost btn-sm h-10 w-10 min-w-[40px] p-0 shrink-0 text-soft-charcoal/50 hover:text-soft-charcoal disabled:text-soft-charcoal/20"
+              className={`${ROUND_BUTTON} border-[1.5px] border-soft-charcoal/30 bg-transparent text-soft-charcoal/75 shadow-none hover:border-soft-charcoal/50 hover:text-soft-charcoal`}
+              aria-label="Attach files"
               title="Attach files: text and code (.py, .yaml, .json, .xml, ...), PDFs, Word documents, spreadsheets (.xlsx, .xls, .ods, .csv, ...), images, or audio (.mp3, .wav, .m4a, ...). You can also paste an image into the message box."
             >
-              <Paperclip size={16} />
+              <Plus size={20} />
             </button>
-            <button
-              onClick={handleSend}
-              disabled={isDisabled || (!input.trim() && attachments.length === 0)}
-              className="btn btn-primary btn-sm h-10 w-10 min-w-[40px] p-0 shrink-0"
-              title="Send"
-            >
-              <Send size={16} />
-            </button>
-          </>
-        )}
-      </div>
-
-      {settings && (
-        <div className="flex items-center gap-3 mt-2 text-xs text-soft-charcoal/40">
-          <ModelPicker />
-          <div className="ml-auto flex shrink-0 items-center gap-3">
-            {canCompact && !isStreaming && (
+            {isStreaming ? (
+              // Not red like Send: this is where Send was a moment ago.
               <button
                 type="button"
-                onClick={() => { void compact() }}
-                className="inline-flex items-center gap-1 text-soft-charcoal/40 hover:text-soft-charcoal transition-colors"
-                title={COMPACT_HELP}
+                onClick={cancel}
+                className={`${ROUND_BUTTON} border-0 bg-soft-charcoal/12 text-soft-charcoal shadow-none hover:bg-soft-charcoal/20`}
+                aria-label="Stop"
+                title="Stop"
               >
-                <FoldVertical size={12} />
-                <span>Compact</span>
+                <Square size={14} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSendClick}
+                disabled={isDisabled || (!input.trim() && attachments.length === 0)}
+                className={`${ROUND_BUTTON} btn-primary`}
+                aria-label="Send"
+                title="Send"
+              >
+                <Send size={17} />
               </button>
             )}
-            {contextUsage && <ContextMeter usage={contextUsage} />}
           </div>
         </div>
-      )}
+      </div>
     </div>
   )
 }

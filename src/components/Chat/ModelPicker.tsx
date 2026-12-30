@@ -7,7 +7,7 @@ import { EffortSlider } from '@/components/ui/EffortSlider'
 import { ModelBrowser, ModelMenu } from './ModelMenu'
 
 /**
- * Model and effort under the message box. The model is the one in Settings
+ * Model and effort, in the message box. The model is the one in Settings
  * (changing either changes both) until the chat's first message, which fixes
  * its model: from then on it shows that model, grayed out. Effort applies to
  * each next reply, so it stays adjustable.
@@ -88,7 +88,7 @@ export function ModelPicker() {
     <div ref={container} className="flex min-w-0 items-center gap-2">
       {lockedModel !== null ? (
         <span
-          className="inline-flex min-w-0 items-center gap-1 text-soft-charcoal/30 cursor-default"
+          className="inline-flex min-w-0 items-center gap-1 text-soft-charcoal/50 cursor-default"
           data-help
           title={`${lockedModel}\nThis chat's model was set by its first message. Start a new chat to use another.`}
         >
@@ -105,7 +105,7 @@ export function ModelPicker() {
           aria-label={`Model: ${model || 'none'}`}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
-          className="model-trigger inline-flex min-w-0 max-w-[16rem] items-center gap-1 text-soft-charcoal/60 hover:text-soft-charcoal cursor-pointer disabled:cursor-default"
+          className="model-trigger inline-flex min-w-0 max-w-[16rem] items-center gap-1 text-soft-charcoal/70 hover:text-soft-charcoal cursor-pointer disabled:cursor-default"
         >
           <span className="truncate">{model ? shortModelName(model) : 'No model'}</span>
           <ChevronDown size={11} className="shrink-0" />
@@ -125,7 +125,7 @@ export function ModelPicker() {
           onClose={close}
         />
       )}
-      <span className="text-soft-charcoal/20" aria-hidden>|</span>
+      <span className="composer-divider text-soft-charcoal/20" aria-hidden>|</span>
       <EffortSlider
         compact
         value={settings.reasoningEffort}
