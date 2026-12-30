@@ -232,6 +232,11 @@ export class WorkspaceService {
     return fullPath
   }
 
+  /** Whether the user is asked before a file's text goes to the model. */
+  asksBeforeReading(): boolean {
+    return this.getSettings().strictMode === true
+  }
+
   /** Strict Mode: the assistant asks before reading a file. */
   private async confirmRead(dialog: DialogAdapter | null, relativePath: string): Promise<void> {
     if (!dialog || !this.getSettings().strictMode) return

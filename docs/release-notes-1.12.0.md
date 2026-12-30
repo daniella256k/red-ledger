@@ -17,6 +17,7 @@ Changelog:
 - compacting refuses a summary that was cut off
 - large web pages no longer freeze the app
 - file edits work with Windows line endings, and refuse text that matches in more than one place
+- the edit tool is easier for models: errors show what's wrong and where, small differences in quotes or spaces are forgiven, and it can replace every match
 - `.gitignore` rules match git more closely
 - replies can't draw over the app
 - API keys and MCP sign-ins use Electron's newer encryption methods; saved ones carry over

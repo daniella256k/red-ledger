@@ -56,6 +56,14 @@ const refused: ToolCall = {
 const running: ToolCall = { id: 'call_4', name: 'wiki_search', arguments: { query: 'Taft-Hartley Act' } }
 
 describe('tool call lines', () => {
+  it('describes edits, also under the names of other tools', () => {
+    const call: ToolCall = { id: 'e', name: 'edit_file', arguments: { file_path: 'a.md' }, result: { success: true, path: 'a.md', replacements: 3 } }
+    expect(describeToolCall(call)).toEqual({ subject: 'a.md' })
+    expect(summarizeToolResult(call)).toBe('edited in 3 places')
+    // Saved by an older version.
+    expect(summarizeToolResult({ ...call, result: { success: true, path: 'a.md' } })).toBe('edited')
+  })
+
   it('describes searches by query, with filters kept apart', () => {
     expect(describeToolCall(search)).toEqual({ subject: '"Local 12 organizing"', filters: 'past month, news, reddit.com' })
     expect(describeToolCall(running)).toEqual({ subject: '"Taft-Hartley Act"' })

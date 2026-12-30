@@ -23,6 +23,22 @@ export function requireObjectArgs(args: unknown, toolName: string): Record<strin
   return args as Record<string, unknown>
 }
 
+/**
+ * The arguments under this tool's own names, where the model used ones it
+ * knows from other tools. A name given right is never overridden.
+ */
+export function withKnownNames(
+  args: Record<string, unknown>,
+  otherNames: Record<string, readonly string[]>
+): Record<string, unknown> {
+  const out = { ...args }
+  for (const [name, others] of Object.entries(otherNames)) {
+    const used = others.find((other) => args[other] !== undefined)
+    if (out[name] === undefined && used !== undefined) out[name] = args[used]
+  }
+  return out
+}
+
 export function requireStringArg(
   args: Record<string, unknown>,
   key: string,

@@ -214,7 +214,7 @@ The model can call these tools during a conversation, up to 75 calls per turn. I
 | `write_file` | Write or overwrite a workspace file |
 | `write_pdf` | Render Markdown and write it as a PDF |
 | `append_file` | Append to a workspace file |
-| `edit_file` | Exact-match find and replace inside a workspace file |
+| `edit_file` | Find and replace inside a workspace file, once or everywhere |
 | `move_file` | Move or rename a file within the workspace (never overwrites) |
 | `grep_files` | Search workspace file contents, literal or regex, respecting `.gitignore` |
 | `list_files` | List the workspace tree (up to 1,000 entries, top levels first) |

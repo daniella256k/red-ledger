@@ -152,9 +152,11 @@ export function describeToolCall(toolCall: ToolCall): { subject: string; filters
         : offset ? `from line ${offset}` : limit ? `first ${limit} lines` : undefined
       return { subject: str(args.path) ?? '', ...(range ? { filters: range } : {}) }
     }
+    case 'edit_file':
+      // Models also use the names other apps' tools have; see editFile.ts.
+      return { subject: str(args.path) ?? str(args.file_path) ?? str(args.filePath) ?? '' }
     case 'write_file':
     case 'append_file':
-    case 'edit_file':
     case 'write_pdf':
       return { subject: str(args.path) ?? '' }
     case 'list_files':
@@ -238,8 +240,10 @@ export function summarizeToolResult(toolCall: ToolCall): string {
       return 'written'
     case 'append_file':
       return 'appended'
-    case 'edit_file':
-      return 'edited'
+    case 'edit_file': {
+      const places = num(result.replacements) ?? 1
+      return places > 1 ? `edited in ${places} places` : 'edited'
+    }
     case 'move_file':
       return 'moved'
     case 'draw_svg':
